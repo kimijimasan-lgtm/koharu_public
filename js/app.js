@@ -34,6 +34,8 @@ const App = {
     this.refreshTrainChoices();
     this.showStep('input');
     this.bindShareLinkButtons();
+    this.bindDriveSyncUI();
+    this.initDriveSyncOnLoad();
     this.restoreFromShareLink().catch((e) => console.error('共有リンクの復元に失敗:', e));
   },
 
@@ -132,6 +134,25 @@ const App = {
     document.getElementById('btn-new-trip').addEventListener('click', () => {
       this.resetState();
       this.showStep('input');
+    });
+    document.getElementById('btn-day-view-toggle')?.addEventListener('click', () => {
+      this.toggleMobileDayView();
+    });
+    document.getElementById('btn-export-mobile-shiori')?.addEventListener('click', () => {
+      this.exportMobileShioriHtml();
+    });
+    document.getElementById('btn-open-history')?.addEventListener('click', () => {
+      this.openHistoryPage('input');
+    });
+    document.getElementById('btn-open-history-from-confirmed')?.addEventListener('click', () => {
+      this.openHistoryPage('confirmed');
+    });
+    document.getElementById('btn-back-from-history')?.addEventListener('click', () => {
+      const target = this.state.historyReturnStep || 'input';
+      if (target === 'confirmed' && this.state.lastChecklistKey) {
+        this.renderChecklistSection(this.state.lastChecklistKey);
+      }
+      this.showStep(target);
     });
 
     document.getElementById('destination').addEventListener('change', () => {
@@ -245,6 +266,14 @@ const App = {
   SHARE_LINK_VERSION: 1,
   // これより長い ?data= は不正・想定外として読み込まない
   SHARE_LINK_MAX_LENGTH: 20000,
+  // ローカル起動時（127.0.0.1等）にスマホから開けるよう自動切替する公開URL
+  PUBLIC_SHARE_BASE_URL: 'https://kimijimasan-lgtm.github.io/koharu_public/',
+
+  isLocalOrigin() {
+    const proto = window.location.protocol;
+    const host = window.location.hostname;
+    return proto === 'file:' || host === '127.0.0.1' || host === 'localhost';
+  },
 
   // 現在の入力内容から共有URLを作る。作れない場合は Error を投げる
   buildShareUrl() {
@@ -266,8 +295,10 @@ const App = {
       departure: document.getElementById('hakodate-departure-time')?.value || '',
     };
     const packed = LZString.compressToEncodedURIComponent(JSON.stringify(payload));
-    const base = window.location.href.split('#')[0].split('?')[0];
-    return `${base}?data=${packed}`;
+    const base = this.isLocalOrigin()
+      ? this.PUBLIC_SHARE_BASE_URL
+      : window.location.href.split('#')[0].split('?')[0];
+    return `${base}?data=${packed}&mode=day`;
   },
 
   // ?data= の中身を取り出して検証する。不正なら null（例外は投げない）
@@ -370,8 +401,32 @@ const App = {
     this.state.selectedHotel = hotel;
 
     if (data.arrival && data.departure) {
+      let driveLoadedImages = false;
+      if (window.KoharuDriveSync && KoharuDriveSync.isSignedIn()) {
+        const tripHash = this.extractTripHash(this.buildActualCostKey(hotel, DESTINATIONS[destKey]));
+        try {
+          const imgs = await KoharuDriveSync.loadScreenshots(tripHash, false);
+          if (imgs && imgs.ok && (imgs.out || imgs.ret)) {
+            if (imgs.out) this.applySlotImageDataUrl(1, imgs.out);
+            if (imgs.ret) this.applySlotImageDataUrl(3, imgs.ret);
+            driveLoadedImages = true;
+          }
+        } catch (e) {}
+      }
       await this.generateFinalItinerary();
-      this.showRestoreNotice('リンクから|行程を復元しました。|スクショ画像は|含まれません。|必要なら|「前のページに戻る」から|貼り直してください。');
+      let mode = null;
+      try { mode = new URLSearchParams(window.location.search).get('mode'); } catch (e) {}
+      if (mode === 'day') {
+        this.setMobileDayView(true);
+        this.switchMobileDayTab('day1');
+        this.showRestoreNotice(driveLoadedImages
+          ? 'リンクと|Googleドライブから|当日用しおりを開きました。'
+          : 'リンクから|当日用しおりを|開きました。');
+      } else {
+        this.showRestoreNotice(driveLoadedImages
+          ? 'リンクから|行程を復元し、|Googleドライブから|スクショも読み込みました。'
+          : 'リンクから|行程を復元しました。|Googleドライブ連携で|スクショも自動で|共有できます。');
+      }
     } else {
       // 時刻が未入力のリンクは、確定できないのでヤフーデータ入力画面で止める
       this.showStep('yahoo-data');
@@ -399,6 +454,8 @@ const App = {
     document.querySelectorAll('.dev-link-box').forEach((box) => {
       const openBtn = box.querySelector('.btn-dev-link');
       const panel = box.querySelector('.dev-link-panel');
+      const qrBox = box.querySelector('.dev-link-qr');
+      const localNote = box.querySelector('.dev-link-local-note');
       const out = box.querySelector('.dev-link-out');
       const meta = box.querySelector('.dev-link-meta');
       const copyBtn = box.querySelector('.btn-dev-link-copy');
@@ -426,13 +483,43 @@ const App = {
           url = this.buildShareUrl();
         } catch (e) {
           panel.hidden = false;
+          if (qrBox) qrBox.innerHTML = '';
+          if (localNote) localNote.hidden = true;
           out.value = '';
           // e.message はコード内の固定文言のみ（利用者の入力は含まない）
           say(`リンクを作れませんでした：|${e.message}`);
           return;
         }
-        out.value = url;
         panel.hidden = false;
+        out.value = url;
+
+        if (qrBox) {
+          qrBox.innerHTML = '';
+          if (typeof QRCode !== 'undefined') {
+            try {
+              new QRCode(qrBox, {
+                text: url,
+                width: 220,
+                height: 220,
+                correctLevel: QRCode.CorrectLevel.L,
+              });
+            } catch (err) {
+              qrBox.textContent = 'QRコードの作成に失敗しました。下のリンクをコピーしてください。';
+            }
+          } else {
+            qrBox.textContent = 'QRライブラリが読み込めませんでした。下のリンクをコピーしてください。';
+          }
+        }
+
+        if (localNote) {
+          if (this.isLocalOrigin()) {
+            localNote.innerHTML = this.phrasesHtml('公開URL向けの|QRを表示中です。|手元の新機能を|スマホへ反映するには|公開更新が必要です。');
+            localNote.hidden = false;
+          } else {
+            localNote.hidden = true;
+          }
+        }
+
         say((await copy()) ? copiedMsg(url.length) : failedMsg(url.length));
       });
 
@@ -505,7 +592,16 @@ const App = {
     this.state.currentStep = step;
     document.querySelectorAll('.step').forEach((el) => el.classList.remove('active'));
     document.getElementById(`step-${step}`).classList.add('active');
-    if (step === 'yahoo-data') this.updateYahooDataLabels();
+    if (step === 'yahoo-data') {
+      this.updateYahooDataLabels();
+      if (window.KoharuDriveSync && KoharuDriveSync.isSignedIn()) {
+        const p1 = document.getElementById('preview-1');
+        const p3 = document.getElementById('preview-3');
+        const hasAny = (p1 && p1.style.display !== 'none' && p1.src) || (p3 && p3.style.display !== 'none' && p3.src);
+        if (!hasAny) this.loadDriveScreenshotsIntoSlots(true, true);
+      }
+    }
+    if (step === 'input') this.renderPreviousTripSuggestion();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   },
 
@@ -1825,7 +1921,13 @@ const App = {
   },
 
   saveActualCosts(key, values) {
-    try { localStorage.setItem(key, JSON.stringify(values)); } catch (e) {}
+    try {
+      localStorage.setItem(key, JSON.stringify(values));
+      const metaMap = this.loadActualCostMeta();
+      metaMap[key] = Date.now();
+      localStorage.setItem(this.ACTUAL_COST_META_KEY, JSON.stringify(metaMap));
+    } catch (e) {}
+    this.scheduleDriveSync();
   },
 
   // 入力欄に入れられた文字列から、半角数字だけを取り出す
@@ -1875,12 +1977,34 @@ const App = {
   },
 
   // costHtml 組み立て後に呼ぶ。入力イベントを束ね、入力のたびに
-  // ①印刷用spanの更新 ②実際の合計の再計算 ③localStorageへの保存 を行う
-  bindActualCostInputs(key) {
+  // ①印刷用spanの更新 ②実際の合計の再計算 ③localStorageへの保存 ④旅の記録DB更新 を行う
+  bindActualCostInputs(key, meta = null) {
     const card = document.querySelector('.cost-summary-card');
     if (!card) return;
     const values = this.loadActualCosts(key);
     const totalCell = document.getElementById('actual-total-cell');
+    const memoInput = document.getElementById('trip-memo-input');
+
+    const syncRecord = () => {
+      if (!meta) return;
+      const memo = memoInput ? memoInput.value.trim() : '';
+      const hasActual = this.ACTUAL_COST_FIELDS.some((f) => values[f] != null);
+      if (!hasActual && !memo) {
+        this.deleteTripRecord(key);
+        return;
+      }
+      this.upsertTripRecord({
+        id: key,
+        destName: meta.destName,
+        hotelName: meta.hotelName,
+        departureDate: meta.departureDate,
+        luggagePattern: meta.luggagePattern,
+        estimates: { ...meta.estimates },
+        actuals: { ...values },
+        memo,
+        updatedAt: new Date().toISOString().slice(0, 10),
+      });
+    };
 
     card.querySelectorAll('.actual-cost-input').forEach((input) => {
       input.addEventListener('input', () => {
@@ -1896,27 +2020,883 @@ const App = {
         if (totalCell) totalCell.textContent = total == null ? '—' : `¥${total.toLocaleString()}`;
 
         this.saveActualCosts(key, values);
+        syncRecord();
       });
     });
+
+    if (memoInput) {
+      const existing = this.loadTripRecords().find((r) => r.id === key);
+      if (existing && existing.memo) memoInput.value = existing.memo;
+      memoInput.addEventListener('input', () => syncRecord());
+    }
+  },
+
+  // ============================================================
+  // 学習する持ち物リスト・旅の記録データベース・次回への自動提案
+  // ============================================================
+  // 保存先はすべて端末内 localStorage のみ（koharu_ 接頭辞必須・サーバー送信なし）
+  CUSTOM_CHECKLIST_KEY: 'koharu_checklist_custom',
+  DELETED_CHECKLIST_KEY: 'koharu_checklist_deleted',
+  CHECKLIST_CHECKED_PREFIX: 'koharu_checklist_checked_',
+  TRIP_RECORDS_KEY: 'koharu_trip_records',
+  DELETED_RECORDS_KEY: 'koharu_records_deleted',
+  ACTUAL_COST_META_KEY: 'koharu_actual_cost_meta',
+  DEFAULT_CHECKLIST_ITEMS: [
+    '着替え（2泊3日分）',
+    'スマホ充電器・モバイルバッテリー',
+    '常備薬・洗面用具',
+    '健康保険証・身分証',
+    '現金・クレジットカード',
+    '航空券・新幹線チケット等',
+  ],
+  COST_FIELD_LABELS: {
+    shinkansen: '新幹線・交通費',
+    accommodation: '宿泊代',
+    taxi: 'タクシー代',
+    food: '飲食代',
+  },
+
+  loadCustomChecklist() {
+    try {
+      const raw = localStorage.getItem(this.CUSTOM_CHECKLIST_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .filter((x) => typeof x === 'string' && x.trim())
+        .map((x) => x.trim().slice(0, 40))
+        .slice(0, 50);
+    } catch (e) {
+      return [];
+    }
+  },
+
+  saveCustomChecklist(items) {
+    try {
+      localStorage.setItem(this.CUSTOM_CHECKLIST_KEY, JSON.stringify(items.slice(0, 50)));
+    } catch (e) {}
+  },
+
+  loadDeletedChecklistItems() {
+    try {
+      const raw = localStorage.getItem(this.DELETED_CHECKLIST_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()).slice(0, 50) : [];
+    } catch (e) {
+      return [];
+    }
+  },
+
+  saveDeletedChecklistItems(items) {
+    try {
+      localStorage.setItem(this.DELETED_CHECKLIST_KEY, JSON.stringify(items.slice(0, 50)));
+    } catch (e) {}
+  },
+
+  loadDeletedRecordIds() {
+    try {
+      const raw = localStorage.getItem(this.DELETED_RECORDS_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()).slice(0, 50) : [];
+    } catch (e) {
+      return [];
+    }
+  },
+
+  saveDeletedRecordIds(ids) {
+    try {
+      localStorage.setItem(this.DELETED_RECORDS_KEY, JSON.stringify(ids.slice(0, 50)));
+    } catch (e) {}
+  },
+
+  loadActualCostMeta() {
+    try {
+      const raw = localStorage.getItem(this.ACTUAL_COST_META_KEY);
+      const obj = raw ? JSON.parse(raw) : {};
+      return obj && typeof obj === 'object' ? obj : {};
+    } catch (e) {
+      return {};
+    }
+  },
+
+  addCustomChecklistItem(rawText) {
+    const text = String(rawText || '').trim().slice(0, 40);
+    if (!text) return false;
+    const current = this.loadCustomChecklist();
+    if (this.DEFAULT_CHECKLIST_ITEMS.includes(text) || current.includes(text)) return false;
+    current.push(text);
+    this.saveCustomChecklist(current);
+    const deleted = this.loadDeletedChecklistItems().filter((x) => x !== text);
+    this.saveDeletedChecklistItems(deleted);
+    this.scheduleDriveSync();
+    return true;
+  },
+
+  removeCustomChecklistItem(text) {
+    const next = this.loadCustomChecklist().filter((item) => item !== text);
+    this.saveCustomChecklist(next);
+    const deleted = this.loadDeletedChecklistItems();
+    if (!deleted.includes(text)) {
+      deleted.unshift(text);
+      this.saveDeletedChecklistItems(deleted);
+    }
+    this.scheduleDriveSync();
+  },
+
+  loadChecklistChecked(key) {
+    try {
+      const raw = localStorage.getItem(this.CHECKLIST_CHECKED_PREFIX + key);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  },
+
+  saveChecklistChecked(key, map) {
+    try {
+      localStorage.setItem(this.CHECKLIST_CHECKED_PREFIX + key, JSON.stringify(map));
+    } catch (e) {}
+    this.scheduleDriveSync();
+  },
+
+  loadTripRecords() {
+    try {
+      const raw = localStorage.getItem(this.TRIP_RECORDS_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return [];
+      return arr.filter((r) => r && typeof r === 'object' && typeof r.id === 'string').slice(0, 30);
+    } catch (e) {
+      return [];
+    }
+  },
+
+  saveTripRecords(records) {
+    try {
+      localStorage.setItem(this.TRIP_RECORDS_KEY, JSON.stringify(records.slice(0, 30)));
+    } catch (e) {}
+  },
+
+  upsertTripRecord(record) {
+    const stamped = Object.assign({}, record, {
+      region: record.region || 'hokkaido',
+      updatedAtMs: Date.now(),
+    });
+    const records = this.loadTripRecords().filter((r) => r.id !== stamped.id);
+    records.unshift(stamped);
+    this.saveTripRecords(records);
+    const deleted = this.loadDeletedRecordIds().filter((x) => x !== stamped.id);
+    this.saveDeletedRecordIds(deleted);
+    this.scheduleDriveSync();
+  },
+
+  deleteTripRecord(id) {
+    const records = this.loadTripRecords().filter((r) => r.id !== id);
+    this.saveTripRecords(records);
+    const deleted = this.loadDeletedRecordIds();
+    if (!deleted.includes(id)) {
+      deleted.unshift(id);
+      this.saveDeletedRecordIds(deleted);
+    }
+    this.scheduleDriveSync();
+  },
+
+  updateTripRecordMemo(id, memo) {
+    const records = this.loadTripRecords();
+    const target = records.find((r) => r.id === id);
+    if (!target) return;
+    target.memo = String(memo || '').trim().slice(0, 300);
+    target.updatedAt = new Date().toISOString().slice(0, 10);
+    target.updatedAtMs = Date.now();
+    this.saveTripRecords(records);
+    this.scheduleDriveSync();
+  },
+
+  // ============================================================
+  // Googleドライブ同期連携（appDataFolder・スクショ＆記録＆持ち物）
+  // ============================================================
+  _driveSyncTimer: null,
+
+  extractTripHash(actualCostKey) {
+    return String(actualCostKey || '').replace(/^koharu_actual_cost_/, '');
+  },
+
+  getCurrentTripHash() {
+    if (this.state.lastChecklistKey) return this.extractTripHash(this.state.lastChecklistKey);
+    const destKey = this.resolveDestination(this.state.inputs.destination);
+    const dest = destKey ? DESTINATIONS[destKey] : null;
+    if (!this.state.selectedHotel || !dest) return '';
+    return this.extractTripHash(this.buildActualCostKey(this.state.selectedHotel, dest));
+  },
+
+  collectLocalDriveSnapshot() {
+    const actualCosts = {};
+    const checklistChecked = {};
+    const metaMap = this.loadActualCostMeta();
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        if (k.startsWith(this.ACTUAL_COST_PREFIX) && k !== this.ACTUAL_COST_META_KEY) {
+          const vals = this.loadActualCosts(k);
+          actualCosts[k] = Object.assign({}, vals, { updatedAtMs: Number(metaMap[k]) || 0 });
+        } else if (k.startsWith(this.CHECKLIST_CHECKED_PREFIX)) {
+          const chkKey = k.slice(this.CHECKLIST_CHECKED_PREFIX.length);
+          checklistChecked[chkKey] = this.loadChecklistChecked(chkKey);
+        }
+      }
+    } catch (e) {}
+    return {
+      customChecklist: this.loadCustomChecklist(),
+      deletedChecklistItems: this.loadDeletedChecklistItems(),
+      tripRecords: this.loadTripRecords(),
+      deletedRecordIds: this.loadDeletedRecordIds(),
+      actualCosts,
+      checklistChecked,
+    };
+  },
+
+  applyRemoteDriveSnapshot(merged) {
+    if (!merged || typeof merged !== 'object') return;
+    try {
+      if (Array.isArray(merged.customChecklist)) {
+        localStorage.setItem(this.CUSTOM_CHECKLIST_KEY, JSON.stringify(merged.customChecklist.slice(0, 50)));
+      }
+      if (Array.isArray(merged.deletedChecklistItems)) {
+        localStorage.setItem(this.DELETED_CHECKLIST_KEY, JSON.stringify(merged.deletedChecklistItems.slice(0, 50)));
+      }
+      if (Array.isArray(merged.tripRecords)) {
+        localStorage.setItem(this.TRIP_RECORDS_KEY, JSON.stringify(merged.tripRecords.slice(0, 30)));
+      }
+      if (Array.isArray(merged.deletedRecordIds)) {
+        localStorage.setItem(this.DELETED_RECORDS_KEY, JSON.stringify(merged.deletedRecordIds.slice(0, 50)));
+      }
+      if (merged.actualCosts && typeof merged.actualCosts === 'object') {
+        const metaMap = this.loadActualCostMeta();
+        Object.keys(merged.actualCosts).forEach((k) => {
+          if (!k.startsWith(this.ACTUAL_COST_PREFIX) || k === this.ACTUAL_COST_META_KEY) return;
+          const v = merged.actualCosts[k];
+          if (!v || typeof v !== 'object') return;
+          const clean = {
+            shinkansen: typeof v.shinkansen === 'number' ? Math.round(v.shinkansen) : null,
+            accommodation: typeof v.accommodation === 'number' ? Math.round(v.accommodation) : null,
+            taxi: typeof v.taxi === 'number' ? Math.round(v.taxi) : null,
+            food: typeof v.food === 'number' ? Math.round(v.food) : null,
+          };
+          localStorage.setItem(k, JSON.stringify(clean));
+          metaMap[k] = Number(v.updatedAtMs) || Date.now();
+        });
+        localStorage.setItem(this.ACTUAL_COST_META_KEY, JSON.stringify(metaMap));
+      }
+      if (merged.checklistChecked && typeof merged.checklistChecked === 'object') {
+        Object.keys(merged.checklistChecked).forEach((chkKey) => {
+          localStorage.setItem(this.CHECKLIST_CHECKED_PREFIX + chkKey, JSON.stringify(merged.checklistChecked[chkKey]));
+        });
+      }
+    } catch (e) {}
+
+    this.renderPreviousTripSuggestion();
+    if (this.state.currentStep === 'history') this.renderHistoryPage();
+    if (this.state.currentStep === 'confirmed' && this.state.lastChecklistKey) {
+      this.renderChecklistSection(this.state.lastChecklistKey);
+    }
+  },
+
+  scheduleDriveSync() {
+    if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn()) return;
+    if (this._driveSyncTimer) clearTimeout(this._driveSyncTimer);
+    this._driveSyncTimer = setTimeout(() => {
+      this._driveSyncTimer = null;
+      this.syncWithGoogleDrive();
+    }, 1500);
+  },
+
+  async syncWithGoogleDrive() {
+    if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn()) return { ok: false };
+    const res = await KoharuDriveSync.syncProfile(this.collectLocalDriveSnapshot());
+    if (res && res.ok && res.merged) {
+      this.applyRemoteDriveSnapshot(res.merged);
+    }
+    return res;
+  },
+
+  async connectGoogleDrive() {
+    if (!window.KoharuDriveSync) return;
+    const res = await KoharuDriveSync.signIn(this.collectLocalDriveSnapshot());
+    if (res && res.ok && res.synced && res.synced.merged) {
+      this.applyRemoteDriveSnapshot(res.synced.merged);
+      if (this.state.currentStep === 'yahoo-data') {
+        await this.loadDriveScreenshotsIntoSlots(true, true);
+      }
+    }
+  },
+
+  async initDriveSyncOnLoad() {
+    if (!window.KoharuDriveSync) return;
+    KoharuDriveSync.preload();
+    const res = await KoharuDriveSync.tryRestoreSession(this.collectLocalDriveSnapshot());
+    if (res && res.ok && res.synced && res.synced.merged) {
+      this.applyRemoteDriveSnapshot(res.synced.merged);
+    }
+  },
+
+  bindDriveSyncUI() {
+    if (!window.KoharuDriveSync) return;
+    const bindClick = (id, fn) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('click', fn);
+    };
+    bindClick('btn-drive-connect', () => this.connectGoogleDrive());
+    bindClick('btn-drive-sync-now', () => this.syncWithGoogleDrive());
+    bindClick('btn-drive-signout', () => KoharuDriveSync.signOut());
+    bindClick('btn-history-drive-connect', () => this.connectGoogleDrive());
+    bindClick('btn-history-drive-sync', () => this.syncWithGoogleDrive());
+    bindClick('btn-yahoo-drive-connect', () => this.connectGoogleDrive());
+    bindClick('btn-yahoo-drive-load', () => this.loadDriveScreenshotsIntoSlots(true, false));
+
+    KoharuDriveSync.onStatusChange((st) => this.updateDriveSyncUI(st));
+  },
+
+  updateDriveSyncUI(st) {
+    const signedIn = window.KoharuDriveSync && KoharuDriveSync.isSignedIn();
+    const syncTime = (st && st.lastSyncAt) ? KoharuDriveSync.formatSyncTime(st.lastSyncAt) : '';
+    let label = '未連携（端末内に自動保存）';
+    if (st && st.state === 'syncing') {
+      label = '同期中…';
+    } else if (signedIn && st && st.state === 'reauth') {
+      label = `再連携が必要${st.email ? '（' + st.email + '）' : ''}`;
+    } else if (signedIn && st && st.state === 'offline') {
+      label = 'オフライン（端末内に保存）';
+    } else if (signedIn) {
+      label = `連携中${st && st.email ? '（' + st.email + '）' : ''}${syncTime ? ' / 最終 ' + syncTime : ''}`;
+    }
+
+    ['drive-sync-state', 'history-drive-state'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = label;
+    });
+
+    ['drive-sync-message', 'history-drive-message'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (st && st.message) {
+        el.textContent = st.message;
+        el.hidden = false;
+      } else {
+        el.textContent = '';
+        el.hidden = true;
+      }
+    });
+
+    const toggle = (id, show) => {
+      const el = document.getElementById(id);
+      if (el) el.hidden = !show;
+    };
+    const needReauth = signedIn && st && st.state === 'reauth';
+    toggle('btn-drive-connect', !signedIn || needReauth);
+    toggle('btn-drive-sync-now', signedIn && !needReauth);
+    toggle('btn-drive-signout', signedIn);
+    toggle('btn-history-drive-connect', !signedIn || needReauth);
+    toggle('btn-history-drive-sync', signedIn && !needReauth);
+    toggle('btn-yahoo-drive-connect', !signedIn || needReauth);
+    toggle('btn-yahoo-drive-load', signedIn && !needReauth);
+
+    const connectBtn = document.getElementById('btn-drive-connect');
+    if (connectBtn) connectBtn.textContent = needReauth ? '再連携する' : 'Googleドライブと連携する';
+    const histConnectBtn = document.getElementById('btn-history-drive-connect');
+    if (histConnectBtn) histConnectBtn.textContent = needReauth ? '再連携する' : '連携する';
+
+    const yahooStatus = document.getElementById('yahoo-drive-status');
+    if (yahooStatus) {
+      if (signedIn && !needReauth) {
+        if (!yahooStatus.dataset.customMsg) {
+          yahooStatus.textContent = 'Googleドライブ連携中：添付したスクショは自動で保存され、パソコン・スマホ間で共有されます。';
+        }
+      } else if (st && st.state === 'not-configured') {
+        yahooStatus.textContent = 'Googleドライブ連携は初期設定待ちです。現在は端末内でスクショを貼り付けて使えます。';
+      } else if (needReauth) {
+        yahooStatus.textContent = 'ログイン期限が切れました。「Googleドライブと連携する」で再連携してください。';
+      } else {
+        yahooStatus.textContent = 'Googleドライブ連携をオンにすると、スマホで貼ったスクショが自動で届きます。';
+      }
+    }
+  },
+
+  setYahooDriveStatus(text) {
+    const el = document.getElementById('yahoo-drive-status');
+    if (!el) return;
+    el.textContent = text;
+    el.dataset.customMsg = text ? '1' : '';
+  },
+
+  applySlotImageDataUrl(index, dataUrl) {
+    const preview = document.getElementById(`preview-${index}`);
+    const content = document.getElementById(`slot-content-${index}`);
+    const deleteBtn = document.getElementById(`delete-${index}`);
+    if (!preview || !content || !deleteBtn) return;
+    preview.src = dataUrl;
+    preview.style.display = 'block';
+    content.style.display = 'none';
+    deleteBtn.style.display = 'block';
+    this.updatePrintScreenshotsLayout();
+  },
+
+  async onScreenshotChanged(index, dataUrl) {
+    if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn()) return;
+    const slot = index === 1 ? 'out' : (index === 3 ? 'ret' : null);
+    if (!slot) return;
+    this.setYahooDriveStatus(`☁️ ${slot === 'out' ? '行き' : '帰り'}のスクショをGoogleドライブへ保存中…`);
+    const cropped = await this.autoCropBlackMargins(dataUrl);
+    const res = await KoharuDriveSync.saveScreenshot(slot, cropped, this.getCurrentTripHash());
+    if (res && res.ok) {
+      this.setYahooDriveStatus(`☁️ ${slot === 'out' ? '行き' : '帰り'}のスクショをGoogleドライブへ保存しました`);
+    } else {
+      this.setYahooDriveStatus('スクショのクラウド保存ができませんでした。もう一度お試しください。');
+    }
+  },
+
+  async onScreenshotCleared(index) {
+    if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn()) return;
+    const slot = index === 1 ? 'out' : (index === 3 ? 'ret' : null);
+    if (!slot) return;
+    await KoharuDriveSync.deleteScreenshot(slot, this.getCurrentTripHash());
+    this.setYahooDriveStatus(`Googleドライブから${slot === 'out' ? '行き' : '帰り'}のスクショを削除しました`);
+  },
+
+  async loadDriveScreenshotsIntoSlots(fallbackToDraft = true, silentIfEmpty = false) {
+    if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn()) return false;
+    const res = await KoharuDriveSync.loadScreenshots(this.getCurrentTripHash(), fallbackToDraft);
+    if (!res || !res.ok) {
+      if (!silentIfEmpty) this.setYahooDriveStatus('Googleドライブからスクショを読み込めませんでした。');
+      return false;
+    }
+    let count = 0;
+    if (res.out) { this.applySlotImageDataUrl(1, res.out); count++; }
+    if (res.ret) { this.applySlotImageDataUrl(3, res.ret); count++; }
+    if (count > 0) {
+      this.setYahooDriveStatus(`☁️ Googleドライブから${count}枚のスクショを読み込みました`);
+      return true;
+    }
+    if (!silentIfEmpty) {
+      this.setYahooDriveStatus('Googleドライブに保存されたスクショはまだありません。');
+    }
+    return false;
+  },
+
+  formatDiffText(diff) {
+    if (diff > 0) return { text: `+¥${diff.toLocaleString()}`, cls: 'pts-diff-up' };
+    if (diff < 0) return { text: `-¥${Math.abs(diff).toLocaleString()}`, cls: 'pts-diff-down' };
+    return { text: '±¥0', cls: 'pts-diff-even' };
+  },
+
+  renderChecklistSection(key) {
+    const container = document.getElementById('checklist-items-container');
+    if (!container) return;
+    const customItems = this.loadCustomChecklist();
+    const checkedMap = this.loadChecklistChecked(key);
+
+    const allItems = [
+      ...this.DEFAULT_CHECKLIST_ITEMS.map((text) => ({ text, custom: false })),
+      ...customItems.map((text) => ({ text, custom: true })),
+    ];
+
+    container.innerHTML = allItems.map((item) => {
+      const checked = checkedMap[item.text] ? ' checked' : '';
+      const delBtn = item.custom
+        ? `<button type="button" class="checklist-custom-del no-print" data-del-item="${this.escapeHtml(item.text)}" aria-label="${this.escapeHtml(item.text)}を削除">×</button>`
+        : '';
+      return `
+        <li>
+          <label><input type="checkbox" data-item-text="${this.escapeHtml(item.text)}"${checked}><span>${this.escapeHtml(item.text)}</span></label>
+          ${delBtn}
+        </li>`;
+    }).join('');
+
+    container.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        checkedMap[cb.dataset.itemText] = cb.checked;
+        this.saveChecklistChecked(key, checkedMap);
+      });
+    });
+
+    container.querySelectorAll('.checklist-custom-del').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.removeCustomChecklistItem(btn.dataset.delItem);
+        this.renderChecklistSection(key);
+        this.renderPreviousTripSuggestion();
+      });
+    });
+  },
+
+  bindChecklistEvents(key) {
+    this.state.lastChecklistKey = key;
+    this.renderChecklistSection(key);
+    const input = document.getElementById('checklist-add-input');
+    const btn = document.getElementById('btn-checklist-add');
+    if (!input || !btn) return;
+    const handleAdd = () => {
+      if (this.addCustomChecklistItem(input.value)) {
+        input.value = '';
+        this.renderChecklistSection(key);
+        this.renderPreviousTripSuggestion();
+      }
+    };
+    btn.addEventListener('click', handleAdd);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleAdd();
+      }
+    });
+  },
+
+  renderPreviousTripSuggestion() {
+    const records = this.loadTripRecords();
+    const customItems = this.loadCustomChecklist();
+
+    const btnTop = document.getElementById('btn-open-history');
+    if (btnTop) {
+      btnTop.textContent = records.length > 0
+        ? `📊 旅の記録・ふりかえりを見る（${records.length}件）`
+        : '📊 旅の記録・ふりかえりを見る';
+    }
+
+    const box = document.getElementById('previous-trip-suggestion');
+    if (!box) return;
+
+    const latestWithActual = records.find((r) => r.actuals && this.computeActualTotal(r.actuals) != null);
+    if (!latestWithActual && customItems.length === 0) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+
+    const tips = [];
+    let subText = '';
+    let memoHtml = '';
+
+    if (latestWithActual) {
+      const est = latestWithActual.estimates || {};
+      const act = latestWithActual.actuals || {};
+      let estCompared = 0;
+      let actCompared = 0;
+      const fieldDiffs = [];
+
+      this.ACTUAL_COST_FIELDS.forEach((f) => {
+        if (act[f] != null && typeof est[f] === 'number') {
+          estCompared += est[f];
+          actCompared += act[f];
+          fieldDiffs.push({ field: f, diff: act[f] - est[f], est: est[f], act: act[f] });
+        }
+      });
+
+      const totalDiff = actCompared - estCompared;
+      const totalFmt = this.formatDiffText(totalDiff);
+      const dateStr = latestWithActual.departureDate ? `${latestWithActual.departureDate}・` : '';
+      subText = `前回（${dateStr}${latestWithActual.destName}・${latestWithActual.hotelName}）：入力項目の概算 ¥${estCompared.toLocaleString()} → 実際 ¥${actCompared.toLocaleString()}（<span class="${totalFmt.cls}">${totalFmt.text}</span>）`;
+
+      const significant = fieldDiffs
+        .filter((d) => Math.abs(d.diff) >= 1000)
+        .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))
+        .slice(0, 2);
+      significant.forEach((d) => {
+        const label = this.COST_FIELD_LABELS[d.field] || d.field;
+        const fmt = this.formatDiffText(d.diff);
+        tips.push(`前回は${label}が概算より <span class="${fmt.cls}">${fmt.text}</span>（¥${d.act.toLocaleString()}）でした。`);
+      });
+
+      if (latestWithActual.memo) {
+        memoHtml = `<p class="pts-memo">📝 前回メモ：${this.escapeHtml(latestWithActual.memo)}</p>`;
+      }
+    }
+
+    if (customItems.length > 0) {
+      tips.push(`追加済みの持ち物 ${customItems.length}件 が、次回のしおりに自動で出ます。`);
+    }
+
+    box.innerHTML = `
+      <p class="pts-title">💡 前回の記録からのご提案</p>
+      ${subText ? `<p class="pts-sub">${subText}</p>` : ''}
+      ${tips.length ? `<ul class="pts-list">${tips.map((t) => `<li>${t}</li>`).join('')}</ul>` : ''}
+      ${memoHtml}
+    `;
+    box.hidden = false;
+  },
+
+  openHistoryPage(returnStep) {
+    this.state.historyReturnStep = returnStep || 'input';
+    this.renderHistoryPage();
+    this.showStep('history');
+  },
+
+  renderHistoryPage() {
+    const records = this.loadTripRecords();
+    const customItems = this.loadCustomChecklist();
+
+    // 1. 全体考察サマリー
+    const summaryEl = document.getElementById('history-summary-area');
+    if (summaryEl) {
+      const stats = {};
+      this.ACTUAL_COST_FIELDS.forEach((f) => { stats[f] = { estSum: 0, actSum: 0, count: 0 }; });
+      let totalEstSum = 0;
+      let totalActSum = 0;
+      let totalCount = 0;
+
+      records.forEach((r) => {
+        const est = r.estimates || {};
+        const act = r.actuals || {};
+        let rowEst = 0;
+        let rowAct = 0;
+        let hasAny = false;
+        this.ACTUAL_COST_FIELDS.forEach((f) => {
+          if (act[f] != null && typeof est[f] === 'number') {
+            stats[f].estSum += est[f];
+            stats[f].actSum += act[f];
+            stats[f].count += 1;
+            rowEst += est[f];
+            rowAct += act[f];
+            hasAny = true;
+          }
+        });
+        if (hasAny) {
+          totalEstSum += rowEst;
+          totalActSum += rowAct;
+          totalCount += 1;
+        }
+      });
+
+      if (totalCount === 0) {
+        summaryEl.innerHTML = `
+          <div class="history-card">
+            <h3>📈 概算と実際の傾向</h3>
+            <p class="history-empty">しおり画面で「実際の金額」や「ふりかえりメモ」を入れると、ここに自動で蓄積されて次回予算の目安が出ます。</p>
+          </div>`;
+      } else {
+        const rowsHtml = this.ACTUAL_COST_FIELDS
+          .filter((f) => stats[f].count > 0)
+          .map((f) => {
+            const avgEst = Math.round(stats[f].estSum / stats[f].count);
+            const avgAct = Math.round(stats[f].actSum / stats[f].count);
+            const diffFmt = this.formatDiffText(avgAct - avgEst);
+            return `
+              <div class="history-diff-row">
+                <span class="history-diff-label">${this.escapeHtml(this.COST_FIELD_LABELS[f])}（${stats[f].count}回）</span>
+                <span class="history-diff-nums">¥${avgEst.toLocaleString()} → ¥${avgAct.toLocaleString()}（<span class="${diffFmt.cls}">${diffFmt.text}</span>）</span>
+              </div>`;
+          }).join('');
+
+        const avgTotalEst = Math.round(totalEstSum / totalCount);
+        const avgTotalAct = Math.round(totalActSum / totalCount);
+        const totalFmt = this.formatDiffText(avgTotalAct - avgTotalEst);
+
+        summaryEl.innerHTML = `
+          <div class="history-card">
+            <h3>📈 概算と実際の傾向（${totalCount}回分の平均）</h3>
+            <div class="history-diff-list">
+              ${rowsHtml}
+              <div class="history-diff-row is-total">
+                <span class="history-diff-label">入力項目の平均合計</span>
+                <span class="history-diff-nums">¥${avgTotalEst.toLocaleString()} → ¥${avgTotalAct.toLocaleString()}（<span class="${totalFmt.cls}">${totalFmt.text}</span>）</span>
+              </div>
+            </div>
+          </div>`;
+      }
+    }
+
+    // 2. 持ち物マイリスト管理
+    const checklistEl = document.getElementById('history-checklist-area');
+    if (checklistEl) {
+      const listHtml = customItems.length > 0
+        ? `<ul class="history-custom-list">${customItems.map((item) => `
+            <li>
+              <span>${this.escapeHtml(item)}</span>
+              <button type="button" class="checklist-custom-del" data-hist-del-item="${this.escapeHtml(item)}" aria-label="${this.escapeHtml(item)}を削除">×</button>
+            </li>`).join('')}</ul>`
+        : '<p class="history-empty">まだ追加された持ち物はありません。ここで追加すると次回から自動でチェックリストに出ます。</p>';
+
+      checklistEl.innerHTML = `
+        <div class="history-card">
+          <h3>🎒 次回から自動で出る持ち物（${customItems.length}件）</h3>
+          ${listHtml}
+          <div class="checklist-add-form">
+            <input type="text" id="hist-checklist-input" class="checklist-add-input" placeholder="例：折りたたみ傘・カイロ" maxlength="40">
+            <button type="button" id="btn-hist-checklist-add" class="checklist-add-btn">＋ 追加</button>
+          </div>
+        </div>`;
+
+      const addInput = document.getElementById('hist-checklist-input');
+      const addBtn = document.getElementById('btn-hist-checklist-add');
+      const doAdd = () => {
+        if (this.addCustomChecklistItem(addInput.value)) {
+          addInput.value = '';
+          this.renderHistoryPage();
+        }
+      };
+      addBtn?.addEventListener('click', doAdd);
+      addInput?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); doAdd(); }
+      });
+      checklistEl.querySelectorAll('[data-hist-del-item]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.removeCustomChecklistItem(btn.dataset.histDelItem);
+          this.renderHistoryPage();
+        });
+      });
+    }
+
+    // 3. 旅のデータベース一覧
+    const recordsEl = document.getElementById('history-records-area');
+    if (recordsEl) {
+      if (records.length === 0) {
+        recordsEl.innerHTML = `
+          <div class="history-card">
+            <h3>🗂️ 保存された旅の記録（0件）</h3>
+            <p class="history-empty">まだ記録がありません。確定したしおり画面で「実際の金額」や「ふりかえりメモ」を入れると自動保存されます（Googleドライブ連携でスマホ・PC共有）。</p>
+          </div>`;
+      } else {
+        const cardsHtml = records.map((r) => {
+          const est = r.estimates || {};
+          const act = r.actuals || {};
+          const metaParts = [
+            r.departureDate || '日程未定',
+            r.luggagePattern ? `荷物${r.luggagePattern}` : '',
+            r.updatedAt ? `更新 ${r.updatedAt}` : '',
+          ].filter(Boolean);
+          const itemRows = this.ACTUAL_COST_FIELDS
+            .filter((f) => act[f] != null)
+            .map((f) => {
+              const eVal = typeof est[f] === 'number' ? est[f] : null;
+              const diffHtml = eVal != null
+                ? `（<span class="${this.formatDiffText(act[f] - eVal).cls}">${this.formatDiffText(act[f] - eVal).text}</span>）`
+                : '';
+              return `<div class="history-diff-row">
+                <span class="history-diff-label">${this.escapeHtml(this.COST_FIELD_LABELS[f])}</span>
+                <span class="history-diff-nums">${eVal != null ? `¥${eVal.toLocaleString()} → ` : ''}¥${act[f].toLocaleString()}${diffHtml}</span>
+              </div>`;
+            }).join('');
+
+          return `
+            <div class="history-record-card" data-record-id="${this.escapeHtml(r.id)}">
+              <div class="history-record-head">
+                <div>
+                  <div class="history-record-title">${this.escapeHtml(r.destName || '')}・${this.escapeHtml(r.hotelName || '')}</div>
+                  <div class="history-record-meta">${this.escapeHtml(metaParts.join(' / '))}</div>
+                </div>
+                <button type="button" class="history-record-del" data-del-record="${this.escapeHtml(r.id)}">削除</button>
+              </div>
+              ${itemRows ? `<div class="history-diff-list">${itemRows}</div>` : ''}
+              <textarea class="trip-memo-input" rows="2" maxlength="300" data-memo-record="${this.escapeHtml(r.id)}" placeholder="ふりかえりメモ（次回の旅へ残す）" style="margin-top:8px;">${this.escapeHtml(r.memo || '')}</textarea>
+            </div>`;
+        }).join('');
+
+        recordsEl.innerHTML = `
+          <div class="history-card">
+            <h3>🗂️ 保存された旅の記録（${records.length}件）</h3>
+            ${cardsHtml}
+          </div>`;
+
+        recordsEl.querySelectorAll('[data-del-record]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.deleteTripRecord(btn.dataset.delRecord);
+            this.renderHistoryPage();
+          });
+        });
+        recordsEl.querySelectorAll('[data-memo-record]').forEach((ta) => {
+          ta.addEventListener('input', () => {
+            this.updateTripRecordMemo(ta.dataset.memoRecord, ta.value);
+          });
+        });
+      }
+    }
   },
 
   getGoogleMapsUrl(query) {
     return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(query);
   },
 
+  getGoogleSearchUrl(query) {
+    return 'https://www.google.com/search?q=' + encodeURIComponent(query);
+  },
+
+  getTabelogUrl(name, area) {
+    if (typeof getTabelogSearchUrl === 'function') {
+      return getTabelogSearchUrl(name, area);
+    }
+    const query = area ? `${name} ${area}` : name;
+    return 'https://tabelog.com/rst/rstsearch/?sw=' + encodeURIComponent(query);
+  },
+
+  formatDayDateLabel(departureDateStr, offsetDays) {
+    if (!departureDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(departureDateStr)) return '';
+    const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
+    const d = new Date(`${departureDateStr}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return '';
+    d.setDate(d.getDate() + offsetDays);
+    return `${d.getMonth() + 1}/${d.getDate()}(${weekdays[d.getDay()]})`;
+  },
+
   enrichEventsWithLinks(events, hotel, dest) {
-    events.forEach(event => {
+    const allRestaurants = [
+      ...(dest.restaurants?.dinner || []),
+      ...(dest.restaurants?.lunch || []),
+      ...(dest.restaurants?.snack || []),
+    ];
+
+    events.forEach((event) => {
+      event.links = [];
+      if (event.type === 'transfer') return;
+
       if (event.type === 'sightseeing' || event.type === 'spot') {
-        event.mapsUrl = this.getGoogleMapsUrl(dest.name + ' ' + event.title);
-      } else if (event.type === 'hotel') {
-        event.mapsUrl = this.getGoogleMapsUrl(event.title.replace(' 到着', '').replace('へ帰還', '').replace(' チェックアウト', ''));
+        const spotData = (dest.spots || []).find((s) => s.name === event.title);
+        if (spotData) {
+          event.mapsUrl = this.getGoogleMapsUrl(`${dest.name} ${spotData.name}`);
+          const infoUrl = spotData.officialUrl || this.getGoogleSearchUrl(`${dest.name} ${spotData.name}`);
+          event.links.push({ kind: 'map', icon: '📍', label: 'Googleマップ', url: event.mapsUrl });
+          event.links.push({ kind: 'info', icon: '🔍', label: 'スポット情報', url: infoUrl });
+        }
+      } else if (event.type === 'hotel' && event.title.includes(hotel.name)) {
+        event.mapsUrl = this.getGoogleMapsUrl(`${dest.name} ${hotel.name}`);
+        const hotelUrl = hotel.customUrl || hotel.officialUrl || this.getGoogleSearchUrl(`${dest.name} ${hotel.name}`);
+        event.links.push({ kind: 'map', icon: '📍', label: 'Googleマップ', url: event.mapsUrl });
+        event.links.push({ kind: 'hotel', icon: '🏨', label: '宿の情報', url: hotelUrl });
       } else if (event.type === 'food') {
-        const name = event.title.replace(/^夕食：/, '').replace(/^昼食：/, '').replace(/^周辺レストランで/, '').replace(/^周辺カフェで/, '').replace(/^ホテルで/, '');
-        event.mapsUrl = this.getGoogleMapsUrl(dest.name + ' ' + name);
-        const r = [...(dest.restaurants?.dinner || []), ...(dest.restaurants?.lunch || []), ...(dest.restaurants?.snack || [])].find(d => name.includes(d.name));
-        if (r && r.tabelogUrl) {
-          // If we had a direct tabelogUrl in data, we could use it, but for now we rely on Maps for robustness.
-          // event.tabelogUrl = r.tabelogUrl;
+        if (/ホテルで(朝食|夕食)|周辺(カフェ|レストラン)?で/.test(event.title)) return;
+
+        if (Array.isArray(event.dinnerCandidates) && event.dinnerCandidates.length > 0) {
+          const marks = ['①', '②', '③'];
+          event.dinnerCandidates.forEach((r, idx) => {
+            if (!r || !r.name) return;
+            const mark = marks[idx] || `${idx + 1}`;
+            const mapUrl = this.getGoogleMapsUrl(`${dest.name} ${r.name}`);
+            const foodUrl = r.tabelogUrl || this.getTabelogUrl(r.name, r.area || dest.name);
+            if (idx === 0) event.mapsUrl = mapUrl;
+            event.links.push({ kind: 'map', icon: '📍', label: `${mark} 地図`, url: mapUrl });
+            event.links.push({ kind: 'food', icon: '🍽️', label: `${mark} お店紹介`, url: foodUrl });
+          });
+          return;
+        }
+
+        const name = event.title
+          .replace(/^夕食：/, '')
+          .replace(/^昼食：/, '')
+          .replace(/^食べ歩き：/, '')
+          .trim();
+        const r = allRestaurants.find((d) => d && d.name && name.includes(d.name));
+        if (r) {
+          event.mapsUrl = this.getGoogleMapsUrl(`${dest.name} ${r.name}`);
+          const foodUrl = r.tabelogUrl || this.getTabelogUrl(r.name, r.area || dest.name);
+          event.links.push({ kind: 'map', icon: '📍', label: 'Googleマップ', url: event.mapsUrl });
+          event.links.push({ kind: 'food', icon: '🍽️', label: 'お店紹介', url: foodUrl });
+        }
+      } else if (event.type === 'transport' && !event.title.includes('自宅') && !event.title.includes('ホテルを出発')) {
+        const match = event.title.match(/([^\s（(]+?(?:駅|空港))/);
+        if (match) {
+          const placeName = match[1].trim();
+          const isAirport = placeName.includes('空港');
+          event.mapsUrl = this.getGoogleMapsUrl(placeName);
+          event.links.push({ kind: 'map', icon: '📍', label: isAirport ? '空港マップ' : '駅のマップ', url: event.mapsUrl });
         }
       }
     });
@@ -2042,6 +3022,9 @@ const App = {
           </div>
         `;
       } else {
+        const linksHtml = e.links && e.links.length > 0
+          ? `<div class="event-links no-print">${e.links.map((lk) => `<a href="${this.escapeHtml(lk.url)}" target="_blank" rel="noopener" class="event-link-btn event-link-${this.escapeHtml(lk.kind)}">${lk.icon} ${this.escapeHtml(lk.label)}</a>`).join('')}</div>`
+          : '';
         html += `
           <div class="timeline-item type-${e.type}">
             <div class="timeline-time">${e.time || ''}</div>
@@ -2049,6 +3032,7 @@ const App = {
             <div class="timeline-content">
               <div class="timeline-title">${titleHtml}</div>
               ${e.detail ? `<div class="timeline-detail" style="margin-top: 5px;">${e.detail}</div>` : ''}
+              ${linksHtml}
             </div>
           </div>
         `;
@@ -2133,7 +3117,10 @@ const App = {
     // 印刷は必ず2カラム構造で行う。ブラウザのメニューから印刷された場合も
     // ここで元に戻す（beforeprint を発火しない環境があるため、
     // 画面の「印刷する」ボタン側でも同じ処理を呼んでいる）
-    window.addEventListener('beforeprint', () => this.applyMobileItineraryOrder(true));
+    window.addEventListener('beforeprint', () => {
+      this.setMobileDayView(false);
+      this.applyMobileItineraryOrder(true);
+    });
     window.addEventListener('afterprint', apply);
   },
 
@@ -2247,14 +3234,17 @@ const App = {
       const d2 = dest.restaurants?.dinner?.[1];
       let title = '周辺レストランで夕食';
       let detail = '';
+      let dinnerCandidates = [];
       if (d1 && d2) {
          title = `夕食：候補① ${d1.name} / 候補② ${d2.name}`;
          detail = `①${d1.genre} (予算:約${d1.budget}円) <br>②${d2.genre} (予算:約${d2.budget}円)`;
+         dinnerCandidates = [d1, d2];
       } else if (d1) {
          title = `夕食：${d1.name}`;
          detail = `${d1.genre} (予算:約${d1.budget}円)`;
+         dinnerCandidates = [d1];
       }
-      day1Events.push({ time: this.minToTime(currentMin), title: title, type: 'food', icon: '🍽️', detail: detail });
+      day1Events.push({ time: this.minToTime(currentMin), title: title, type: 'food', icon: '🍽️', detail: detail, dinnerCandidates });
     };
 
     // Build Day 2 Timeline
@@ -2402,6 +3392,10 @@ const App = {
           </tr>
         </table>
         <p style="font-size: 0.85em; color: #666; margin-top: 10px;">※新幹線・交通費は東京-函館間を想定した概算値（固定¥60,000）です。飛行機利用エリア（稚内・知床・根室等）では実際の航空券代を反映していないため、実際の運賃は別途ご確認ください。タクシー代と飲食代はスケジュールに基づく概算です。日程はタクシー利用で組んでおり、シャトルバス・市電の情報は参考表示のため合計に含めていません。「実際の金額」はご自身の記録です。未入力の項目は実際の合計に含めません。</p>
+        <div class="trip-memo-box no-print">
+          <label class="trip-memo-label" for="trip-memo-input">📝 今回のふりかえりメモ（次回の旅へ残す）</label>
+          <textarea id="trip-memo-input" class="trip-memo-input" rows="2" maxlength="300" placeholder="例：冬はタクシーが少し高かった／駅弁が美味しかった"></textarea>
+        </div>
       </div>
     `;
 
@@ -2484,18 +3478,12 @@ const App = {
 
       <div class="checklist-card" style="background:white; padding: 20px; border-radius:12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); margin-bottom: 30px; break-inside: avoid; page-break-inside: avoid;">
           <h3 style="margin-top:0; border-bottom:2px solid #eee; padding-bottom:10px;">🎒 持ち物チェックリスト</h3>
-          <div style="display: flex; flex-wrap: wrap; gap: 20px;">
-            <ul style="list-style:none; padding:0; margin:0; font-size:1rem; line-height:2; flex:1; min-width:250px;">
-              <li><label style="cursor:pointer;"><input type="checkbox" style="transform: scale(1.2); margin-right: 8px;"> 着替え（2泊3日分）</label></li>
-              <li><label style="cursor:pointer;"><input type="checkbox" style="transform: scale(1.2); margin-right: 8px;"> スマホ充電器・モバイルバッテリー</label></li>
-              <li><label style="cursor:pointer;"><input type="checkbox" style="transform: scale(1.2); margin-right: 8px;"> 常備薬・洗面用具</label></li>
-            </ul>
-            <ul style="list-style:none; padding:0; margin:0; font-size:1rem; line-height:2; flex:1; min-width:250px;">
-              <li><label style="cursor:pointer;"><input type="checkbox" style="transform: scale(1.2); margin-right: 8px;"> 健康保険証・身分証</label></li>
-              <li><label style="cursor:pointer;"><input type="checkbox" style="transform: scale(1.2); margin-right: 8px;"> 現金・クレジットカード</label></li>
-              <li><label style="cursor:pointer;"><input type="checkbox" style="transform: scale(1.2); margin-right: 8px;"> 航空券・新幹線チケット等</label></li>
-            </ul>
+          <ul id="checklist-items-container" class="checklist-items-grid"></ul>
+          <div class="checklist-add-form no-print">
+            <input type="text" id="checklist-add-input" class="checklist-add-input" placeholder="例：折りたたみ傘・カイロ" maxlength="40">
+            <button type="button" id="btn-checklist-add" class="checklist-add-btn">＋ 追加</button>
           </div>
+          <p class="checklist-add-hint no-print">追加した持ち物は次回の旅行でも自動で表示されます（Googleドライブ連携でスマホ・PC共有）</p>
         </div>
       </div>
       ${costHtml}
@@ -2511,15 +3499,435 @@ const App = {
       ` : ''}
     `;
 
+    this.state.finalShioriData = {
+      dest,
+      hotel,
+      day1Events,
+      day2Events,
+      day3Events,
+      img1Src,
+      img3Src,
+      departureDate: inputs.departureDate || '',
+    };
+    this.renderMobileDayShiori(this.state.finalShioriData);
+    this.setMobileDayView(false);
+
     this.updatePrintScreenshotsLayout();
     this.bindTicketGuideButtons();
     this.renderTicketGuidePrint();
     // innerHTML の再代入で入力イベントは失われるため、都度束ね直す
-    this.bindActualCostInputs(actualCostKey);
+    this.bindChecklistEvents(actualCostKey);
+    const currentTripHash = this.extractTripHash(actualCostKey);
+    if (window.KoharuDriveSync && KoharuDriveSync.isSignedIn() && currentTripHash) {
+      if (img1Src) KoharuDriveSync.saveScreenshot('out', img1Src, currentTripHash).catch(() => {});
+      if (img3Src) KoharuDriveSync.saveScreenshot('ret', img3Src, currentTripHash).catch(() => {});
+    }
+    this.bindActualCostInputs(actualCostKey, {
+      destName: dest.name,
+      hotelName: hotel.name,
+      departureDate: inputs.departureDate || '',
+      luggagePattern: inputs.luggagePattern || 'A',
+      estimates: costs,
+    });
     // 組み立て直後は常に2カラム構造なので、モバイル幅なら並べ替える
     this.applyMobileItineraryOrder();
     this.showStep('confirmed');
     window.scrollTo(0,0);
+  },
+
+  // ============================================================
+  // スマホ当日用しおり（1〜3日目タブ＋お店・スポット＋1ファイルHTML保存）
+  // ============================================================
+  buildDayPlacesHtml(dest) {
+    const spotsHtml = (dest.spots || []).map((s) => {
+      const mapUrl = this.getGoogleMapsUrl(`${dest.name} ${s.name}`);
+      const infoUrl = s.officialUrl || this.getGoogleSearchUrl(`${dest.name} ${s.name}`);
+      const meta = s.duration ? `滞在目安 約${s.duration}分` : '';
+      return `
+        <li class="mds-spot-item">
+          <div class="mds-spot-name">${this.escapeHtml(s.name)}</div>
+          ${meta ? `<div class="mds-spot-meta">${this.escapeHtml(meta)}</div>` : ''}
+          <div class="event-links">
+            <a href="${this.escapeHtml(mapUrl)}" target="_blank" rel="noopener" class="event-link-btn event-link-map">📍 Googleマップ</a>
+            <a href="${this.escapeHtml(infoUrl)}" target="_blank" rel="noopener" class="event-link-btn event-link-info">🔍 スポット情報</a>
+          </div>
+        </li>`;
+    }).join('');
+
+    const restaurants = [
+      ...(dest.restaurants?.lunch || []).map((r) => ({ ...r, mealLabel: '昼食' })),
+      ...(dest.restaurants?.dinner || []).map((r) => ({ ...r, mealLabel: '夕食' })),
+      ...(dest.restaurants?.snack || []).map((r) => ({ ...r, mealLabel: '食べ歩き・カフェ' })),
+    ];
+    const foodHtml = restaurants.map((r) => {
+      const mapUrl = this.getGoogleMapsUrl(`${dest.name} ${r.name}`);
+      const foodUrl = r.tabelogUrl || this.getTabelogUrl(r.name, r.area || dest.name);
+      const parts = [r.mealLabel, r.genre, r.budget ? `約${r.budget}円` : ''].filter(Boolean);
+      return `
+        <li class="mds-spot-item">
+          <div class="mds-spot-name">${this.escapeHtml(r.name)}</div>
+          <div class="mds-spot-meta">${this.escapeHtml(parts.join('・'))}</div>
+          <div class="event-links">
+            <a href="${this.escapeHtml(mapUrl)}" target="_blank" rel="noopener" class="event-link-btn event-link-map">📍 Googleマップ</a>
+            <a href="${this.escapeHtml(foodUrl)}" target="_blank" rel="noopener" class="event-link-btn event-link-food">🍽️ お店紹介</a>
+          </div>
+        </li>`;
+    }).join('');
+
+    return `
+      <div class="mds-day-card">
+        <h3 class="mds-day-title">📸 ${this.escapeHtml(dest.name)}の観光スポット</h3>
+        <ul class="mds-spot-list">${spotsHtml}</ul>
+      </div>
+      <div class="mds-day-card">
+        <h3 class="mds-day-title">🍽️ ${this.escapeHtml(dest.name)}のおすすめグルメ</h3>
+        <ul class="mds-spot-list">${foodHtml}</ul>
+      </div>`;
+  },
+
+  buildShioriTimelineHtml(events, includeLinkClass = '') {
+    let html = '<div class="timeline">';
+    events.forEach((e) => {
+      const titleHtml = e.mapsUrl
+        ? `<a href="${this.escapeHtml(e.mapsUrl)}" target="_blank" rel="noopener" class="map-link">${this.escapeHtml(e.title)}<span class="map-icon">📍</span></a>`
+        : this.escapeHtml(e.title);
+
+      if (e.type === 'transfer') {
+        html += `
+          <div class="timeline-item type-transfer">
+            <div class="timeline-time"></div>
+            <div class="timeline-dot"></div>
+            <div class="timeline-content">
+              ${e.duration ? `<span class="transfer-duration">${this.escapeHtml(e.duration)}</span>` : ''}
+              <span class="transfer-icon">${e.icon || ''}</span>
+              <span class="transfer-label">${this.escapeHtml(e.title)}</span>
+              ${e.cost ? ` <span class="transfer-cost" style="margin-left: 8px; color: #e67e22; font-weight: bold; font-size: 0.85em;">${this.escapeHtml(e.cost)}</span>` : ''}
+              ${this.renderReliabilityBadge(e.reliability)}
+              ${this.renderReliabilityCaveat(e.reliability)}
+              ${e.detail ? `<div class="timeline-detail" style="margin-top: 5px;">${e.detail}</div>` : ''}
+            </div>
+          </div>`;
+      } else {
+        const linksHtml = e.links && e.links.length > 0
+          ? `<div class="event-links ${includeLinkClass}">${e.links.map((lk) => `<a href="${this.escapeHtml(lk.url)}" target="_blank" rel="noopener" class="event-link-btn event-link-${this.escapeHtml(lk.kind)}">${lk.icon} ${this.escapeHtml(lk.label)}</a>`).join('')}</div>`
+          : '';
+        html += `
+          <div class="timeline-item type-${this.escapeHtml(e.type)}">
+            <div class="timeline-time">${this.escapeHtml(e.time || '')}</div>
+            <div class="timeline-dot"></div>
+            <div class="timeline-content">
+              <div class="timeline-title">${titleHtml}</div>
+              ${e.detail ? `<div class="timeline-detail" style="margin-top: 5px;">${e.detail}</div>` : ''}
+              ${linksHtml}
+            </div>
+          </div>`;
+      }
+    });
+    html += '</div>';
+    return html;
+  },
+
+  renderMobileDayShiori(data) {
+    const el = document.getElementById('mobile-day-shiori');
+    if (!el || !data) return;
+    const { dest, hotel, day1Events, day2Events, day3Events, img1Src, img3Src, departureDate } = data;
+    const d1Label = this.formatDayDateLabel(departureDate, 0);
+    const d2Label = this.formatDayDateLabel(departureDate, 1);
+    const d3Label = this.formatDayDateLabel(departureDate, 2);
+
+    el.innerHTML = `
+      <div class="mds-header">
+        <h2>${this.escapeHtml(dest.name)} 当日しおり</h2>
+        <p>${hotel.customUrl ? `<a href="${this.escapeHtml(hotel.customUrl)}" target="_blank" rel="noopener">${this.escapeHtml(hotel.name)}</a>` : this.escapeHtml(hotel.name)}（${this.escapeHtml(hotel.area || '')}）</p>
+      </div>
+      <div class="mds-tabs" role="tablist" aria-label="当日しおりの切り替え">
+        <button type="button" class="mds-tab-btn is-active" role="tab" aria-selected="true" data-mds-tab="day1"><span>1日目</span><span class="mds-tab-date">${this.escapeHtml(d1Label)}</span></button>
+        <button type="button" class="mds-tab-btn" role="tab" aria-selected="false" data-mds-tab="day2"><span>2日目</span><span class="mds-tab-date">${this.escapeHtml(d2Label)}</span></button>
+        <button type="button" class="mds-tab-btn" role="tab" aria-selected="false" data-mds-tab="day3"><span>3日目</span><span class="mds-tab-date">${this.escapeHtml(d3Label)}</span></button>
+        <button type="button" class="mds-tab-btn" role="tab" aria-selected="false" data-mds-tab="places"><span>お店・他</span><span class="mds-tab-date">一覧</span></button>
+      </div>
+      <div id="mds-panel-day1" class="mds-panel is-active" role="tabpanel">
+        ${img1Src ? `<details class="mds-route-details"><summary>📷 行きの乗換ルート画像を見る</summary><img src="${img1Src}" alt="行きの乗換ルート"></details>` : ''}
+        <div class="mds-day-card">
+          <h3 class="mds-day-title">1日目：${this.escapeHtml(dest.name)}へ到着</h3>
+          ${this.buildShioriTimelineHtml(day1Events)}
+        </div>
+      </div>
+      <div id="mds-panel-day2" class="mds-panel" role="tabpanel">
+        <div class="mds-day-card">
+          <h3 class="mds-day-title">2日目：終日フリー・観光</h3>
+          ${this.buildShioriTimelineHtml(day2Events)}
+        </div>
+      </div>
+      <div id="mds-panel-day3" class="mds-panel" role="tabpanel">
+        <div class="mds-day-card">
+          <h3 class="mds-day-title">3日目：${this.escapeHtml(dest.name)}を出発</h3>
+          ${this.buildShioriTimelineHtml(day3Events)}
+        </div>
+        ${img3Src ? `<details class="mds-route-details"><summary>📷 帰りの乗換ルート画像を見る</summary><img src="${img3Src}" alt="帰りの乗換ルート"></details>` : ''}
+      </div>
+      <div id="mds-panel-places" class="mds-panel" role="tabpanel">
+        ${this.buildDayPlacesHtml(dest)}
+      </div>
+    `;
+
+    el.querySelectorAll('.mds-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => this.switchMobileDayTab(btn.dataset.mdsTab));
+    });
+  },
+
+  switchMobileDayTab(tabKey) {
+    const el = document.getElementById('mobile-day-shiori');
+    if (!el) return;
+    el.querySelectorAll('.mds-tab-btn').forEach((btn) => {
+      const active = btn.dataset.mdsTab === tabKey;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    el.querySelectorAll('.mds-panel').forEach((panel) => {
+      panel.classList.toggle('is-active', panel.id === `mds-panel-${tabKey}`);
+    });
+  },
+
+  setMobileDayView(isOn) {
+    const mds = document.getElementById('mobile-day-shiori');
+    const full = document.getElementById('confirmed-content');
+    const btn = document.getElementById('btn-day-view-toggle');
+    if (!mds || !full) return;
+    mds.hidden = !isOn;
+    full.hidden = isOn;
+    if (btn) {
+      btn.textContent = isOn
+        ? '📄 通常のしおり全体（印刷用）に戻す'
+        : '📱 スマホ当日用しおり（1〜3日目）を見る';
+    }
+  },
+
+  toggleMobileDayView() {
+    const mds = document.getElementById('mobile-day-shiori');
+    if (!mds) return;
+    const willOpen = mds.hidden;
+    this.setMobileDayView(willOpen);
+    if (willOpen) {
+      this.switchMobileDayTab('day1');
+      mds.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  },
+
+  buildStandaloneMobileShioriHtml(data) {
+    if (!data) return '';
+    const { dest, hotel, day1Events, day2Events, day3Events, img1Src, img3Src, departureDate } = data;
+    const d1Label = this.formatDayDateLabel(departureDate, 0);
+    const d2Label = this.formatDayDateLabel(departureDate, 1);
+    const d3Label = this.formatDayDateLabel(departureDate, 2);
+    const title = `${dest.name} 当日しおり — こはる`;
+
+    return `<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>${this.escapeHtml(title)}</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    input, textarea, [contenteditable="true"], [contenteditable=""],
+    .allow-select, .allow-select * {
+      -webkit-user-select: text;
+      user-select: text;
+      -webkit-touch-callout: default;
+    }
+    body {
+      margin: 0;
+      padding: 14px 12px calc(28px + env(safe-area-inset-bottom, 0px));
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+      background: #f5f8fc;
+      color: #1f2933;
+      line-height: 1.55;
+    }
+    .wrap { max-width: 680px; margin: 0 auto; }
+    .mds-header {
+      text-align: center; padding: 14px 12px; margin-bottom: 12px;
+      background: #e6f0fb; border-radius: 12px;
+    }
+    .mds-header h1 { margin: 0 0 4px 0; font-size: 1.3rem; color: #1b5fa8; }
+    .mds-header p { margin: 0; font-size: 0.85rem; color: #4a5968; }
+    .mds-header a { color: #124e8c; font-weight: 700; text-decoration: none; }
+    .mds-tabs {
+      position: sticky; top: 0; z-index: 30;
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+      padding: 6px; margin-bottom: 14px;
+      background: #f5f8fc; border: 1px solid #d5e0ec;
+      border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    }
+    .mds-tab-btn {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      min-width: 0; min-height: 46px; padding: 4px 2px;
+      border: none; border-radius: 8px; background: transparent;
+      color: #3e4c59; font-size: 0.8rem; font-weight: 700;
+      line-height: 1.2; white-space: nowrap; cursor: pointer;
+    }
+    .mds-tab-date { font-size: 0.65rem; font-weight: 400; color: #667584; margin-top: 2px; }
+    .mds-tab-btn.is-active { background: #1c6fc9; color: #fff; }
+    .mds-tab-btn.is-active .mds-tab-date { color: rgba(255,255,255,0.92); }
+    .mds-panel { display: none; }
+    .mds-panel.is-active { display: block; }
+    .mds-day-card {
+      background: #fff; border: 1px solid #dce6ee; border-radius: 12px;
+      padding: 14px 12px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    }
+    .mds-day-title {
+      margin: 0 0 10px 0; padding-bottom: 6px; font-size: 1.02rem;
+      color: #1b5fa8; border-bottom: 1px solid #e4ecf3;
+    }
+    .mds-route-details {
+      margin-bottom: 12px; padding: 8px 10px;
+      border: 1px solid #dce6ee; border-radius: 8px; background: #fff;
+    }
+    .mds-route-details summary { cursor: pointer; font-size: 0.88rem; font-weight: 700; color: #1b5fa8; }
+    .mds-route-details img { display: block; width: 100%; margin-top: 8px; border-radius: 6px; border: 1px solid #ddd; }
+    .timeline { position: relative; padding-left: 58px; }
+    .timeline::before {
+      content: ''; position: absolute; left: 51px; top: 0; bottom: 0;
+      width: 2px; background: #dce6ee;
+    }
+    .timeline-item { position: relative; padding: 6px 0 14px 16px; }
+    .timeline-item:last-child { padding-bottom: 0; }
+    .timeline-time {
+      position: absolute; left: -58px; top: 7px; width: 45px;
+      text-align: right; font-size: 0.86rem; font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .timeline-dot {
+      position: absolute; left: -11px; top: 10px; width: 10px; height: 10px;
+      border-radius: 50%; background: #b9c7d6; border: 2px solid #fff;
+    }
+    .type-food .timeline-dot { background: #e8720c; }
+    .type-transport .timeline-dot { background: #2e86de; }
+    .type-hotel .timeline-dot { background: #f2994a; }
+    .type-sightseeing .timeline-dot, .type-spot .timeline-dot { background: #2e9e6b; }
+    .type-transfer { padding: 3px 0 3px 16px; }
+    .type-transfer .timeline-dot { width: 8px; height: 8px; left: -10px; top: 8px; background: #fff; border: 1.5px dashed #6c7a89; }
+    .type-transfer .timeline-content { font-size: 0.8rem; color: #5b6b78; line-height: 1.5; }
+    .transfer-duration { display: inline-block; margin-right: 5px; padding: 1px 6px; border-radius: 6px; background: #eef4fa; color: #1b5fa8; font-weight: 700; font-size: 0.72rem; }
+    .timeline-title { font-size: 0.96rem; font-weight: 700; }
+    .map-link { color: inherit; text-decoration: none; overflow-wrap: anywhere; word-break: break-word; }
+    .map-icon { font-size: 0.78rem; margin-left: 3px; opacity: 0.7; }
+    .timeline-detail { font-size: 0.82rem; color: #4a5968; line-height: 1.5; }
+    .rl-badge { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; vertical-align: middle; }
+    .rl-caveat { font-size: 0.78rem; color: #8a5a00; background: #fff8e6; padding: 4px 8px; border-radius: 6px; margin-top: 4px; line-break: strict; }
+    .event-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+    .event-link-btn {
+      display: inline-flex; align-items: center; gap: 3px;
+      min-height: 36px; padding: 4px 10px; border-radius: 999px;
+      font-size: 0.78rem; font-weight: 600; text-decoration: none; white-space: nowrap;
+      border: 1px solid #d5dfe9; background: #fff; color: #3e4c59;
+    }
+    .event-link-map { border-color: #2e86de; color: #155196; background: #eaf4fe; }
+    .event-link-food { border-color: #e67e22; color: #a45107; background: #fef2e6; }
+    .event-link-info { border-color: #2e9e6b; color: #1b6b46; background: #e9f7f0; }
+    .event-link-hotel { border-color: #c77a28; color: #8a5012; background: #fdf2e6; }
+    .mds-spot-list { list-style: none; margin: 0; padding: 0; }
+    .mds-spot-item { padding: 10px 0; border-bottom: 1px dashed #e1e8f0; }
+    .mds-spot-item:last-child { border-bottom: none; padding-bottom: 0; }
+    .mds-spot-name { font-size: 0.95rem; font-weight: 700; color: #1f2933; }
+    .mds-spot-meta { font-size: 0.8rem; color: #5b6b78; margin-top: 2px; }
+    .ph { display: inline-block; }
+    @media print {
+      .mds-tabs, .event-links { display: none !important; }
+      .mds-panel { display: block !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="mds-header">
+      <h1>${this.escapeHtml(dest.name)} 当日しおり</h1>
+      <p>${hotel.customUrl ? `<a href="${this.escapeHtml(hotel.customUrl)}" target="_blank" rel="noopener">${this.escapeHtml(hotel.name)}</a>` : this.escapeHtml(hotel.name)}（${this.escapeHtml(hotel.area || '')}）</p>
+    </div>
+    <div class="mds-tabs" role="tablist" aria-label="当日しおりの切り替え">
+      <button type="button" class="mds-tab-btn is-active" role="tab" aria-selected="true" data-mds-tab="day1"><span>1日目</span><span class="mds-tab-date">${this.escapeHtml(d1Label)}</span></button>
+      <button type="button" class="mds-tab-btn" role="tab" aria-selected="false" data-mds-tab="day2"><span>2日目</span><span class="mds-tab-date">${this.escapeHtml(d2Label)}</span></button>
+      <button type="button" class="mds-tab-btn" role="tab" aria-selected="false" data-mds-tab="day3"><span>3日目</span><span class="mds-tab-date">${this.escapeHtml(d3Label)}</span></button>
+      <button type="button" class="mds-tab-btn" role="tab" aria-selected="false" data-mds-tab="places"><span>お店・他</span><span class="mds-tab-date">一覧</span></button>
+    </div>
+    <section id="mds-panel-day1" class="mds-panel is-active" role="tabpanel">
+      ${img1Src ? `<details class="mds-route-details"><summary>📷 行きの乗換ルート画像を見る</summary><img src="${img1Src}" alt="行きの乗換ルート"></details>` : ''}
+      <div class="mds-day-card">
+        <h3 class="mds-day-title">1日目：${this.escapeHtml(dest.name)}へ到着</h3>
+        ${this.buildShioriTimelineHtml(day1Events)}
+      </div>
+    </section>
+    <section id="mds-panel-day2" class="mds-panel" role="tabpanel">
+      <div class="mds-day-card">
+        <h3 class="mds-day-title">2日目：終日フリー・観光</h3>
+        ${this.buildShioriTimelineHtml(day2Events)}
+      </div>
+    </section>
+    <section id="mds-panel-day3" class="mds-panel" role="tabpanel">
+      <div class="mds-day-card">
+        <h3 class="mds-day-title">3日目：${this.escapeHtml(dest.name)}を出発</h3>
+        ${this.buildShioriTimelineHtml(day3Events)}
+      </div>
+      ${img3Src ? `<details class="mds-route-details"><summary>📷 帰りの乗換ルート画像を見る</summary><img src="${img3Src}" alt="帰りの乗換ルート"></details>` : ''}
+    </section>
+    <section id="mds-panel-places" class="mds-panel" role="tabpanel">
+      ${this.buildDayPlacesHtml(dest)}
+    </section>
+  </div>
+  <script>
+    (function () {
+      var OK = 'input, textarea, [contenteditable="true"], [contenteditable=""], .allow-select';
+      function el(n) { return n && (n.nodeType === 1 ? n : n.parentElement); }
+      function canSelect(n) { var e = el(n); return !!(e && e.closest && e.closest(OK)); }
+      document.addEventListener('selectstart', function (e) { if (!canSelect(e.target)) e.preventDefault(); });
+      document.addEventListener('selectionchange', function () {
+        var s = window.getSelection && window.getSelection();
+        if (!s || s.isCollapsed) return;
+        if (canSelect(document.activeElement) || canSelect(s.anchorNode)) return;
+        s.removeAllRanges();
+      });
+      var btns = document.querySelectorAll('.mds-tab-btn');
+      var panels = document.querySelectorAll('.mds-panel');
+      btns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var target = btn.getAttribute('data-mds-tab');
+          btns.forEach(function (b) {
+            var active = b === btn;
+            b.classList.toggle('is-active', active);
+            b.setAttribute('aria-selected', active ? 'true' : 'false');
+          });
+          panels.forEach(function (p) {
+            p.classList.toggle('is-active', p.id === 'mds-panel-' + target);
+          });
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      });
+    })();
+  <\/script>
+</body>
+</html>`;
+  },
+
+  exportMobileShioriHtml() {
+    const data = this.state.finalShioriData;
+    if (!data) return;
+    const html = this.buildStandaloneMobileShioriHtml(data);
+    const datePart = data.departureDate ? `_${data.departureDate}` : '';
+    const filename = `koharu_${data.dest.name}${datePart}.html`;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
 
   // ============================================================
@@ -2906,6 +4314,7 @@ const App = {
     const btn = document.getElementById('btn-print');
     if (!btn) return;
     btn.addEventListener('click', () => {
+      this.setMobileDayView(false);
       this.applyMobileItineraryOrder(true);
       window.print();
       setTimeout(() => this.applyMobileItineraryOrder(), 1000);
@@ -2986,6 +4395,9 @@ document.addEventListener('DOMContentLoaded', () => App.init());
       
       
       App.updatePrintScreenshotsLayout();
+      if (typeof App.onScreenshotChanged === 'function') {
+        App.onScreenshotChanged(index, e.target.result);
+      }
     };
     reader.readAsDataURL(file);
   };
@@ -3002,6 +4414,9 @@ document.addEventListener('DOMContentLoaded', () => App.init());
     deleteBtn.style.display = 'none';
     App.updatePrintScreenshotsLayout();
     input.value = ''; // Reset input
+    if (typeof App.onScreenshotCleared === 'function') {
+      App.onScreenshotCleared(index);
+    }
   };
 
   // Initialize after a short delay to ensure DOM is ready

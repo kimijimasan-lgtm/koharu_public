@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>こはる 北海道編 — 疲れない旅プランナー</title>
-  <link rel="stylesheet" href="css/style.css?v=10">
+  <link rel="stylesheet" href="css/style.css?v=14">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌸</text></svg>">
 
   <style>
@@ -39,20 +39,46 @@
               <span style="font-size: 0.75rem; color: #666; display: block; margin-top: 1px;">（無料版で十分です）</span>
             </div>
           </div>
-          <a href="https://apps100kin.web.app" target="_blank" rel="noopener noreferrer" class="header-partner-badge" style="display: flex; align-items: center; gap: 12px; background: #fff; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--color-border); box-shadow: var(--shadow-sm); min-height: 74px; min-width: 0; text-align: left; text-decoration: none; color: inherit; cursor: pointer; transition: transform 0.2s ease, box-shadow 0.2s ease;">
-            <img src="img/guide/crossmemo.jpg" alt="PCスマホ連動メモ" style="height: 56px; width: 38px; border-radius: 6px; object-fit: cover; box-shadow: 0 2px 5px rgba(0,0,0,0.08); flex-shrink: 0;">
-            <div style="font-size: 0.85rem; line-height: 1.35; color: #444; min-width: 0;">
-              <span style="font-size: 0.72rem; color: #ff6b6b; font-weight: bold; display: block; letter-spacing: 0.5px;">連携アプリ ↗</span>
-              <strong style="color: var(--color-text-dark, #333);">PCスマホ連動メモ</strong><br>あると便利です。
-              <span style="font-size: 0.75rem; color: #666; display: block; margin-top: 1px;">（100円です）</span>
-              <span style="font-size: 0.7rem; color: #999; display: block; margin-top: 2px;">（しおり作成時に使用）</span>
+          <div class="header-partner-badge header-drive-badge" style="display: flex; align-items: center; gap: 12px; background: #fff; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--color-border); box-shadow: var(--shadow-sm); min-height: 74px; min-width: 0; text-align: left;">
+            <div class="drive-badge-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17.5 19H7a4 4 0 0 1-.8-7.92A5.5 5.5 0 0 1 17 10a4 4 0 0 1 .5 9Z"></path>
+                <path d="M12 12v5"></path>
+                <path d="m9.5 14.5 2.5-2.5 2.5 2.5"></path>
+              </svg>
             </div>
-          </a>
+            <div style="font-size: 0.85rem; line-height: 1.35; color: #444; min-width: 0;">
+              <span style="font-size: 0.72rem; color: #1f6fb2; font-weight: bold; display: block; letter-spacing: 0.5px;">データ保存・同期</span>
+              <strong>Googleドライブ</strong>で<br>自動共有
+              <span style="font-size: 0.75rem; color: #666; display: block; margin-top: 1px;">乗換スクショ・記録・持ち物を同期</span>
+              <span style="font-size: 0.72rem; color: #777; display: block; margin-top: 1px;">（無料／未ログインでも端末内で利用可）</span>
+            </div>
+          </div>
         </div>
       </div>
 
       
       
+
+      <div id="drive-sync-bar" class="drive-sync-bar no-print">
+        <div class="drive-sync-main">
+          <div class="drive-sync-status">
+            <span class="drive-sync-title">☁️ Googleドライブ連携</span>
+            <span id="drive-sync-state" class="drive-sync-state">未連携（端末内に自動保存）</span>
+          </div>
+          <div class="drive-sync-actions">
+            <button type="button" id="btn-drive-connect" class="btn-drive btn-drive-primary">Googleドライブと連携する</button>
+            <button type="button" id="btn-drive-sync-now" class="btn-drive" hidden>🔄 今すぐ同期</button>
+            <button type="button" id="btn-drive-signout" class="btn-drive btn-drive-ghost" hidden>連携解除</button>
+          </div>
+        </div>
+        <p id="drive-sync-message" class="drive-sync-msg" hidden></p>
+      </div>
+
+      <div id="previous-trip-suggestion" class="prev-trip-suggestion no-print" hidden></div>
+      <div class="history-entry-bar no-print">
+        <button type="button" id="btn-open-history" class="btn btn-secondary btn-open-history">📊 旅の記録・ふりかえりを見る</button>
+      </div>
 
       <form id="form-input">
         <!-- 公開版：自宅住所欄は削除（個人情報保護のため） -->
@@ -231,6 +257,7 @@
           <h3 class="section-title" style="margin-bottom: 0.5rem; font-size: 1.1rem; color: var(--color-primary);">📷 実際の乗換ルートを添付（しおり印刷用）</h3>
           <p class="text-secondary" style="margin-bottom: 1rem; font-size: 0.9rem; line-height: 1.5;">
             検索した「行き」と「帰り」の往復ルートのスクショをアップロードしてください。<br>
+            <span style="font-size: 0.85rem; color: #555;">Googleドライブ連携中は、スマホで貼ったスクショをパソコンでそのまま読み込んで印刷できます。</span><br>
             <span style="font-size: 0.85rem; color: #666;">（※印刷時は、ここで添付した正確な往復ルートが印刷されます）</span>
           </p>
           <div class="upload-container no-print">
@@ -259,6 +286,13 @@
                 <button type="button" class="slot-delete" id="delete-3" style="display:none;">✕</button>
               </div>
             </div>
+            <div id="yahoo-drive-box" class="yahoo-drive-box no-print">
+              <div class="yahoo-drive-actions">
+                <button type="button" id="btn-yahoo-drive-connect" class="btn-drive btn-drive-primary">☁️ Googleドライブと連携する</button>
+                <button type="button" id="btn-yahoo-drive-load" class="btn-drive" hidden>☁️ Googleドライブから最新スクショを読み込む</button>
+              </div>
+              <p id="yahoo-drive-status" class="yahoo-drive-status">Googleドライブ連携をオンにすると、スマホで貼ったスクショが自動で届きます。</p>
+            </div>
           </div>
         </div>
         
@@ -286,9 +320,12 @@
 
         <!-- 開発者確認用：入力内容をURLにして、スマホで同じ行程を開く（画像は含まない） -->
         <div class="dev-link-box no-print">
-          <button type="button" class="btn btn-secondary btn-dev-link">📱 スマホ用リンクを作る</button>
+          <button type="button" class="btn btn-secondary btn-dev-link">📱 スマホ用QRコードを表示</button>
           <div class="dev-link-panel" hidden>
-            <p class="dev-link-note"><span class="ph">開発者確認用の</span><span class="ph">暫定機能です。</span><span class="ph">入力内容だけを</span><span class="ph">リンクにします。</span><span class="ph">スクショ画像は</span><span class="ph">含まれないため、</span><span class="ph">開いた先で</span><span class="ph">貼り直してください。</span></p>
+            <div class="dev-link-qr" aria-label="スマホ読み込み用QRコード"></div>
+            <p class="dev-link-qr-hint">📷 スマホのカメラで読み取ってください</p>
+            <p class="dev-link-local-note" hidden></p>
+            <p class="dev-link-note"><span class="ph">入力内容を</span><span class="ph">QRとリンクにします。</span><span class="ph">Googleドライブ連携中は</span><span class="ph">スクショも自動で</span><span class="ph">スマホに届きます。</span></p>
             <textarea class="dev-link-out" readonly rows="4"></textarea>
             <p class="dev-link-meta" role="status"></p>
             <button type="button" class="btn btn-primary btn-dev-link-copy">📋 コピーする</button>
@@ -312,12 +349,18 @@
           <!-- onclick を使わずJSで束ねる。印刷前に「モバイル幅だけの並べ替え」を
                2カラム構造へ戻す必要があるため（beforeprint を発火しない環境がある） -->
           <button type="button" id="btn-print" class="btn btn-primary" style="font-size: 1.4rem; padding: 15px; user-select: none; box-shadow: 0 4px 10px rgba(0,0,0,0.15);">🖨️ 印刷する</button>
+          <button type="button" id="btn-day-view-toggle" class="btn btn-secondary" style="font-size: 1rem; padding: 12px; user-select: none;">📱 スマホ当日用しおり（1〜3日目）を見る</button>
+          <button type="button" id="btn-export-mobile-shiori" class="btn btn-secondary" style="font-size: 1rem; padding: 12px; user-select: none;">💾 スマホ用しおりを保存（HTML）</button>
+          <button type="button" id="btn-open-history-from-confirmed" class="btn btn-secondary" style="font-size: 1rem; padding: 10px; user-select: none;">📊 旅の記録・ふりかえりを見る</button>
           <button type="button" id="btn-back-to-yahoo-from-confirmed" class="btn btn-secondary" style="font-size: 1rem; padding: 10px; user-select: none;">🔙 前のページに戻る（画像を貼り直す）</button>
           <!-- 開発者確認用：入力内容をURLにして、スマホで同じ行程を開く（画像は含まない） -->
           <div class="dev-link-box">
-            <button type="button" class="btn btn-secondary btn-dev-link" style="font-size: 1rem; padding: 10px; user-select: none;">📱 スマホ用リンクを作る</button>
+            <button type="button" class="btn btn-secondary btn-dev-link" style="font-size: 1rem; padding: 10px; user-select: none;">📱 スマホ用QRコードを表示</button>
             <div class="dev-link-panel" hidden>
-              <p class="dev-link-note"><span class="ph">開発者確認用の</span><span class="ph">暫定機能です。</span><span class="ph">入力内容だけを</span><span class="ph">リンクにします。</span><span class="ph">スクショ画像は</span><span class="ph">含まれないため、</span><span class="ph">開いた先で</span><span class="ph">貼り直してください。</span></p>
+              <div class="dev-link-qr" aria-label="スマホ読み込み用QRコード"></div>
+              <p class="dev-link-qr-hint">📷 スマホのカメラで読み取ってください</p>
+              <p class="dev-link-local-note" hidden></p>
+              <p class="dev-link-note"><span class="ph">入力内容を</span><span class="ph">QRとリンクにします。</span><span class="ph">Googleドライブ連携中は</span><span class="ph">スクショも自動で</span><span class="ph">スマホに届きます。</span></p>
               <textarea class="dev-link-out" readonly rows="4"></textarea>
               <p class="dev-link-meta" role="status"></p>
               <button type="button" class="btn btn-primary btn-dev-link-copy">📋 コピーする</button>
@@ -331,6 +374,8 @@
           </button>
         </div>
   
+        <div id="mobile-day-shiori" class="mobile-day-shiori no-print" hidden></div>
+
         <div id="confirmed-content">
           <!-- Final Itinerary HTML will be injected here by JS -->
         </div>
@@ -348,6 +393,40 @@
     </div>
     
     <!-- ======================== -->
+    <!-- Step: History / Records  -->
+    <!-- ======================== -->
+    <div id="step-history" class="step no-print">
+      <div class="container">
+        <div class="page-header" style="text-align: center; margin-bottom: 1.5rem;">
+          <h1>📊 旅の記録・ふりかえり</h1>
+          <p>概算と実際の金額・持ち物を次回へ活かします</p>
+        </div>
+
+        <div class="drive-sync-bar drive-sync-inline no-print">
+          <div class="drive-sync-main">
+            <div class="drive-sync-status">
+              <span class="drive-sync-title">☁️ Googleドライブ連携</span>
+              <span id="history-drive-state" class="drive-sync-state">未連携（端末内に自動保存）</span>
+            </div>
+            <div class="drive-sync-actions">
+              <button type="button" id="btn-history-drive-connect" class="btn-drive btn-drive-primary">連携する</button>
+              <button type="button" id="btn-history-drive-sync" class="btn-drive" hidden>🔄 今すぐ同期</button>
+            </div>
+          </div>
+          <p id="history-drive-message" class="drive-sync-msg" hidden></p>
+        </div>
+
+        <div id="history-summary-area"></div>
+        <div id="history-checklist-area"></div>
+        <div id="history-records-area"></div>
+
+        <div class="confirmed-actions no-print" style="margin-top: 24px; display: flex; justify-content: center;">
+          <button type="button" id="btn-back-from-history" class="btn btn-secondary">← 前の画面へ戻る</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================== -->
   <!-- Home: トップへ戻る -->
   <!-- ======================== -->
   <button type="button" class="home-fab" aria-label="トップページへ戻る" onclick="window.location.href = window.location.pathname;" title="トップページへ戻る">
@@ -357,8 +436,10 @@
 
 
   <script src="js/vendor/lz-string.min.js?v=1"></script>
-  <script src="js/data.js?v=16"></script>
-  <script src="js/app.js?v=16"></script>
+  <script src="js/vendor/qrcode.js?v=1"></script>
+  <script src="js/drive-sync.js?v=2"></script>
+  <script src="js/data.js?v=20"></script>
+  <script src="js/app.js?v=20"></script>
 
   <!-- OCR Modal -->
   <div id="ocr-modal" class="ocr-modal-backdrop" style="display:none;">
@@ -399,21 +480,21 @@
           <div style="text-align: right; margin: 4px 0 8px 0;">
             <img src="img/guide/yahoo_transit_logo.jpg" alt="Yahoo!乗換案内" style="height: 52px; width: auto; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.12); display: inline-block;">
           </div>
-          <p style="margin: 0 0 8px 0;">この『こはる』アプリが計算する時間は「疲れないルート」を選ぶための概算（プロトタイプ版）です。</p>
+          <p style="margin: 0 0 8px 0;">この『こはる』アプリが計算する時間は「疲れないルート」を選ぶための概算です。</p>
           <p style="margin: 0;">旅程を決めた後、無料の乗換アプリ（Yahoo!乗換案内）で正確な時間を検索し、そのスクショ画像を貼り付けて、しおりが完成します。他のアプリでもできますが、レイアウトは崩れるかも？</p>
         </div>
 
-        <h3 style="font-size: 1.05rem; color: var(--color-primary); margin: 20px 0 10px 0; border-bottom: 1px solid #eee; padding-bottom: 5px;">2. パソコンで印刷するおすすめの手順</h3>
+        <h3 style="font-size: 1.05rem; color: var(--color-primary); margin: 20px 0 10px 0; border-bottom: 1px solid #eee; padding-bottom: 5px;">2. スマホとパソコンでGoogleドライブ連携する手順</h3>
           
         <div style="margin-bottom: 15px;">
           <p style="margin: 0 0 10px 0; font-size: 0.95rem; color: #333; line-height: 1.6;">
-            本アプリは「スマホで調べたルートを、パソコンで開く」のが一番スムーズです。スマホだけでもできますが、印刷画面がやや不安定になりがちです。（スマホからAirPrint対応プリンターで直接印刷する場合）
+            本アプリは、ご自身のGoogleドライブ（アプリ専用領域）を使って、乗換スクショ・旅の記録・追加持ち物をスマホとパソコンで自動共有できます。外部サーバーには一切保存されません。
           </p>
           
           <div style="background: #eef2f9; padding: 15px; border-radius: 8px; font-size: 0.9rem; line-height: 1.6;">
-            <strong style="color: var(--color-primary); font-size: 0.95rem;">💡 Yahoo!連携を使った便利な手順</strong>
+            <strong style="color: var(--color-primary); font-size: 0.95rem;">💡 Yahoo!乗換案内＋Googleドライブの便利な手順</strong>
             <ul style="margin-top: 8px; margin-bottom: 0; padding-left: 0; list-style-type: none;">
-              <li style="margin-bottom: 8px;"><strong>（1）</strong> スマホの「Yahoo!乗換案内」アプリでお好みのルートを検索し、決定したら左から2つ目のアイコン「スクショ」を押します。</li>
+              <li style="margin-bottom: 8px;"><strong>（1）</strong> スマホの「Yahoo!乗換案内」アプリでお好みのルートを検索し、決定したら左から2つ目のアイコン「スクショ」を押して保存します。</li>
               
               <div style="margin: 10px 0 10px 0; text-align: center;">
                 <img src="img/guide/screenshot_icon.jpg" alt="Yahoo!乗換案内 スクショアイコン" style="max-width: 100%; height: auto; border-radius: 6px; border: 1px solid #ccd6e6; box-shadow: 0 2px 4px rgba(0,0,0,0.06);">
@@ -424,19 +505,11 @@
                 <p style="font-size: 0.85rem; color: #555; margin: 6px 0 0 0; font-weight: 500;">iPhoneの写真アプリ内に入ります。</p>
               </div>
 
-              <li style="margin-bottom: 8px;"><strong>（2）</strong> 保存したiPhone内ファイルをパソコン側で開けるようにします。【100均アプリ】にある<a href="https://apps100kin.web.app" target="_blank" rel="noopener noreferrer" style="color: #2980b9; font-weight: bold; text-decoration: underline;">「PCスマホ連動メモ」（100円）</a>が一番簡単だと思います。</li>
-              
-              <div style="margin: 12px 0 16px 0; background: #ffffff; border: 1px solid #ccd6e6; border-radius: 8px; padding: 12px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap;">
-                <div style="display: flex; gap: 8px; flex-shrink: 0;">
-                  <img src="img/guide/crossmemo.jpg" alt="PCスマホ連動メモ" style="width: 76px; height: 152px; object-fit: cover; border-radius: 6px; border: 1px solid #ccd6e6; box-shadow: 0 2px 4px rgba(0,0,0,0.08);">
-                  <img src="img/guide/norikae.jpg" alt="乗換画面共有" style="width: 76px; height: 152px; object-fit: cover; border-radius: 6px; border: 1px solid #ccd6e6; box-shadow: 0 2px 4px rgba(0,0,0,0.08);">
-                </div>
-                <div style="flex: 1; min-width: 150px; font-size: 0.88rem; color: #333; line-height: 1.55;">
-                  パソコンでも同じ画面を共有できます。画像を右クリックして、「名前を付けて保存」して任意フォルダに入れてください。
-                </div>
-              </div>
+              <li style="margin-bottom: 10px;"><strong>（2）</strong> 『こはる』の「Googleドライブと連携する」から、ご自身のGoogleアカウントでログインします。外部サーバーには送られず、ご自身のGoogleドライブのアプリ専用領域にだけ保存されます。</li>
 
-              <li style="margin-bottom: 8px;"><strong>（3）</strong> 『こはる』で画像を取得します。黒いマージンは自動で取り除かれます。(他の乗換アプリのことは考えていません😫)</li>
+              <li style="margin-bottom: 10px;"><strong>（3）</strong> スマホ（またはパソコン）の『こはる』で行き・帰りのスクショを添付すると自動でGoogleドライブに保存されます。パソコンで開けば同じスクショが自動で読み込まれ、黒い余白も自動除去されてきれいに印刷できます。</li>
+
+              <li style="margin-bottom: 4px;"><strong>（4）</strong> 旅の記録（概算と実費・メモ）や追加した持ち物もGoogleドライブで同期され、次回計画の自動提案やスマホ当日用しおりにそのまま反映されます。（ログインなしでも端末内だけで使えます）</li>
             </ul>
           </div>
         </div>
