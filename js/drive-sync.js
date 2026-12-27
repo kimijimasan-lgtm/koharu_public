@@ -793,6 +793,7 @@
     isConfigured,
     getSession: loadSession,
     isSignedIn: () => Boolean(loadSession()),
+    hasActiveToken: () => Boolean(_accessToken && Date.now() < _tokenExpiresAt - TOKEN_MARGIN_MS),
     getStatus: () => Object.assign({}, _status),
     onStatusChange,
     preload,

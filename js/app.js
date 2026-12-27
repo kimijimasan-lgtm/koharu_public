@@ -463,16 +463,34 @@ const App = {
 
     if (data.arrival && data.departure) {
       let driveLoadedImages = false;
-      if (window.KoharuDriveSync && KoharuDriveSync.isSignedIn()) {
-        const tripHash = this.extractTripHash(this.buildActualCostKey(hotel, DESTINATIONS[destKey]));
+      const tripHash = this.extractTripHash(this.buildActualCostKey(hotel, DESTINATIONS[destKey]));
+      let loadedOut = false;
+      let loadedRet = false;
+      if (window.KoharuDriveSync && KoharuDriveSync.isSignedIn() && (typeof KoharuDriveSync.hasActiveToken !== 'function' || KoharuDriveSync.hasActiveToken())) {
         try {
           const imgs = await KoharuDriveSync.loadScreenshots(tripHash, true);
           if (imgs && imgs.ok && (imgs.out || imgs.ret)) {
-            if (imgs.out) this.applySlotImageDataUrl(1, imgs.out);
-            if (imgs.ret) this.applySlotImageDataUrl(3, imgs.ret);
+            if (imgs.out) {
+              this.applySlotImageDataUrl(1, imgs.out);
+              await this.saveLocalScreenshotCache('out', imgs.out, tripHash);
+              loadedOut = true;
+            }
+            if (imgs.ret) {
+              this.applySlotImageDataUrl(3, imgs.ret);
+              await this.saveLocalScreenshotCache('ret', imgs.ret, tripHash);
+              loadedRet = true;
+            }
             driveLoadedImages = true;
           }
         } catch (e) {}
+      }
+      if (!loadedOut) {
+        const cachedOut = this.loadLocalScreenshotCache('out', tripHash);
+        if (cachedOut) this.applySlotImageDataUrl(1, cachedOut);
+      }
+      if (!loadedRet) {
+        const cachedRet = this.loadLocalScreenshotCache('ret', tripHash);
+        if (cachedRet) this.applySlotImageDataUrl(3, cachedRet);
       }
       await this.generateFinalItinerary();
       let mode = null;
@@ -2520,30 +2538,41 @@ const App = {
   async connectGoogleDrive() {
     if (!window.KoharuDriveSync) return;
     const res = await KoharuDriveSync.signIn(this.collectLocalDriveSnapshot());
-    if (res && res.ok && res.synced && res.synced.merged) {
-      this.applyRemoteDriveSnapshot(res.synced.merged);
+    if (res && res.ok) {
+      if (res.synced && res.synced.merged) {
+        this.applyRemoteDriveSnapshot(res.synced.merged);
+      }
       if (this.state.currentStep === 'yahoo-data') {
         await this.loadDriveScreenshotsIntoSlots(true, true);
-      } else if (this.state.currentStep === 'confirmed') {
+      }
+      if (this.state.finalShioriData) {
         await this.refreshConfirmedScreenshotsFromDrive();
       }
     }
   },
 
   async refreshConfirmedScreenshotsFromDrive() {
-    if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn() || !this.state.finalShioriData) return false;
+    if (!this.state.finalShioriData) return false;
     const tripHash = this.getCurrentTripHash();
-    const res = await KoharuDriveSync.loadScreenshots(tripHash, true);
-    if (!res || !res.ok) return false;
+    let res = { ok: false, out: null, ret: null };
+    if (window.KoharuDriveSync && KoharuDriveSync.isSignedIn()) {
+      res = await KoharuDriveSync.loadScreenshots(tripHash, true);
+    }
     let updated = false;
-    if (res.out) {
-      this.applySlotImageDataUrl(1, res.out);
-      this.state.finalShioriData.img1Src = res.out;
+    const outSrc = (res && res.ok && res.out) ? res.out : this.loadLocalScreenshotCache('out', tripHash);
+    const retSrc = (res && res.ok && res.ret) ? res.ret : this.loadLocalScreenshotCache('ret', tripHash);
+
+    if (res && res.ok && res.out) await this.saveLocalScreenshotCache('out', res.out, tripHash);
+    if (res && res.ok && res.ret) await this.saveLocalScreenshotCache('ret', res.ret, tripHash);
+
+    if (outSrc) {
+      this.applySlotImageDataUrl(1, outSrc);
+      this.state.finalShioriData.img1Src = outSrc;
       updated = true;
     }
-    if (res.ret) {
-      this.applySlotImageDataUrl(3, res.ret);
-      this.state.finalShioriData.img3Src = res.ret;
+    if (retSrc) {
+      this.applySlotImageDataUrl(3, retSrc);
+      this.state.finalShioriData.img3Src = retSrc;
       updated = true;
     }
 
@@ -2553,10 +2582,10 @@ const App = {
       if (!col || !src) return;
       col.innerHTML = `<div id="${imgId}" style="background:#f9f9f9; padding: 10px; border-radius: 8px; border: 1px solid #eee; break-inside: avoid; page-break-inside: avoid;"><h5 style="margin:0 0 10px 0; text-align:center; color:#555;"><span class="ph">🚄 ${label}</span><span class="ph">（実際の検索結果）</span></h5><img src="${src}" style="width: 100%; display: block; border-radius: 4px; border: 1px solid #ddd;"></div>`;
     };
-    if (res.out) updatePcCol('route-column-outbound', 'route-image-outbound', '行きの乗換経路', res.out);
-    if (res.ret) updatePcCol('route-column-return', 'route-image-return', '帰りの乗換経路', res.ret);
+    if (outSrc) updatePcCol('route-column-outbound', 'route-image-outbound', '行きの乗換経路', outSrc);
+    if (retSrc) updatePcCol('route-column-return', 'route-image-return', '帰りの乗換経路', retSrc);
 
-    // 開いている当日しおりタブを保ったまま再描画
+    // 開いている当日しおりタブを保ったまま再描画（連携状態ボタンの変化も反映）
     const mds = document.getElementById('mobile-day-shiori');
     const activeTabBtn = mds ? mds.querySelector('.mds-tab-btn.is-active') : null;
     const activeTab = activeTabBtn ? activeTabBtn.dataset.mdsTab : 'day1';
@@ -2909,13 +2938,65 @@ const App = {
     }
   },
 
+  LOCAL_IMG_CACHE_OUT: 'koharu_img_cache_out',
+  LOCAL_IMG_CACHE_RET: 'koharu_img_cache_ret',
+
+  getLocalScreenshotCacheKey(slot) {
+    if (slot === 'out') return this.LOCAL_IMG_CACHE_OUT;
+    if (slot === 'ret') return this.LOCAL_IMG_CACHE_RET;
+    return '';
+  },
+
+  async saveLocalScreenshotCache(slot, dataUrl, tripHash) {
+    const key = this.getLocalScreenshotCacheKey(slot);
+    if (!key || !dataUrl || typeof dataUrl !== 'string') return;
+    let finalUrl = dataUrl;
+    if (!finalUrl.startsWith('data:image/jpeg') && window.KoharuDriveSync && typeof KoharuDriveSync.compressScreenshot === 'function') {
+      try {
+        const compressed = await KoharuDriveSync.compressScreenshot(finalUrl, 1280, 0.82);
+        if (compressed) finalUrl = compressed;
+      } catch (e) {}
+    }
+    try {
+      localStorage.setItem(key, JSON.stringify({
+        tripHash: tripHash || '',
+        dataUrl: finalUrl,
+        updatedAt: Date.now(),
+      }));
+    } catch (e) {}
+  },
+
+  loadLocalScreenshotCache(slot, tripHash) {
+    const key = this.getLocalScreenshotCacheKey(slot);
+    if (!key) return '';
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return '';
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj.dataUrl === 'string' && obj.dataUrl.startsWith('data:image/')) {
+        return obj.dataUrl;
+      }
+    } catch (e) {}
+    return '';
+  },
+
+  clearLocalScreenshotCache(slot) {
+    const key = this.getLocalScreenshotCacheKey(slot);
+    if (!key) return;
+    try {
+      localStorage.removeItem(key);
+    } catch (e) {}
+  },
+
   async onScreenshotChanged(index, dataUrl) {
-    if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn()) return;
     const slot = index === 1 ? 'out' : (index === 3 ? 'ret' : null);
     if (!slot) return;
-    this.setYahooDriveStatus(`☁️ ${slot === 'out' ? '行き' : '帰り'}のスクショをGoogleドライブへ保存中…`);
     const cropped = await this.autoCropBlackMargins(dataUrl);
-    const res = await KoharuDriveSync.saveScreenshot(slot, cropped, this.getCurrentTripHash());
+    const tripHash = this.getCurrentTripHash();
+    await this.saveLocalScreenshotCache(slot, cropped, tripHash);
+    if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn()) return;
+    this.setYahooDriveStatus(`☁️ ${slot === 'out' ? '行き' : '帰り'}のスクショをGoogleドライブへ保存中…`);
+    const res = await KoharuDriveSync.saveScreenshot(slot, cropped, tripHash);
     if (res && res.ok) {
       this.setYahooDriveStatus(`☁️ ${slot === 'out' ? '行き' : '帰り'}のスクショをGoogleドライブへ保存しました`);
     } else {
@@ -2924,16 +3005,18 @@ const App = {
   },
 
   async onScreenshotCleared(index) {
-    if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn()) return;
     const slot = index === 1 ? 'out' : (index === 3 ? 'ret' : null);
     if (!slot) return;
+    this.clearLocalScreenshotCache(slot);
+    if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn()) return;
     await KoharuDriveSync.deleteScreenshot(slot, this.getCurrentTripHash());
     this.setYahooDriveStatus(`Googleドライブから${slot === 'out' ? '行き' : '帰り'}のスクショを削除しました`);
   },
 
   async loadDriveScreenshotsIntoSlots(fallbackToDraft = true, silentIfEmpty = false) {
     if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn()) return false;
-    const res = await KoharuDriveSync.loadScreenshots(this.getCurrentTripHash(), fallbackToDraft);
+    const tripHash = this.getCurrentTripHash();
+    const res = await KoharuDriveSync.loadScreenshots(tripHash, fallbackToDraft);
     if (!res || !res.ok) {
       if (!silentIfEmpty) this.setYahooDriveStatus('Googleドライブからスクショを読み込めませんでした。');
       return false;
@@ -2941,11 +3024,13 @@ const App = {
     let count = 0;
     if (res.out) {
       this.applySlotImageDataUrl(1, res.out);
+      await this.saveLocalScreenshotCache('out', res.out, tripHash);
       this.autoFillTimeFromScreenshot(1, res.out, true);
       count++;
     }
     if (res.ret) {
       this.applySlotImageDataUrl(3, res.ret);
+      await this.saveLocalScreenshotCache('ret', res.ret, tripHash);
       this.autoFillTimeFromScreenshot(3, res.ret, true);
       count++;
     }
@@ -4297,15 +4382,30 @@ const App = {
     const d2Label = this.formatDayDateLabel(departureDate, 1);
     const d3Label = this.formatDayDateLabel(departureDate, 2);
 
-    const signedIn = window.KoharuDriveSync && KoharuDriveSync.isSignedIn();
+    const signedIn = Boolean(window.KoharuDriveSync && KoharuDriveSync.isSignedIn());
+    const driveStatus = (window.KoharuDriveSync && typeof KoharuDriveSync.getStatus === 'function')
+      ? KoharuDriveSync.getStatus()
+      : {};
+    const hasActiveToken = Boolean(
+      window.KoharuDriveSync
+      && typeof KoharuDriveSync.hasActiveToken === 'function'
+      && KoharuDriveSync.hasActiveToken()
+    );
+    const needReauth = signedIn && (driveStatus.state === 'reauth' || !hasActiveToken);
     const buildMdsRouteBlock = (src, label, alt) => {
       if (src) {
         return `<div class="mds-route-card"><div class="mds-route-card-title">🚄 ${this.escapeHtml(label)}（Yahoo!乗換案内）</div><img src="${src}" alt="${this.escapeHtml(alt)}"></div>`;
       }
-      if (!signedIn && window.KoharuDriveSync && KoharuDriveSync.isConfigured()) {
+      if (!window.KoharuDriveSync || !KoharuDriveSync.isConfigured()) {
+        return '';
+      }
+      if (!signedIn) {
         return `<div class="mds-drive-prompt"><p>☁️ Googleドライブと連携すると、<br>${this.escapeHtml(label)}のスクショを表示できます。</p><button type="button" class="btn-drive btn-drive-primary btn-mds-drive-connect">Googleドライブと連携する</button></div>`;
       }
-      return '';
+      if (needReauth) {
+        return `<div class="mds-drive-prompt"><p>☁️ Googleドライブと再連携すると、<br>${this.escapeHtml(label)}のスクショを表示できます。</p><button type="button" class="btn-drive btn-drive-primary btn-mds-drive-connect">Googleドライブと再連携する</button></div>`;
+      }
+      return `<div class="mds-drive-prompt"><p>📷 ${this.escapeHtml(label)}のスクショが<br>まだ登録されていません。</p><button type="button" class="btn-drive btn-mds-drive-reload">🔄 Googleドライブから再読込</button></div>`;
     };
 
     el.innerHTML = `
@@ -4365,6 +4465,11 @@ const App = {
     });
     el.querySelectorAll('.btn-mds-drive-connect').forEach((btn) => {
       btn.addEventListener('click', () => this.connectGoogleDrive());
+    });
+    el.querySelectorAll('.btn-mds-drive-reload').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await this.refreshConfirmedScreenshotsFromDrive();
+      });
     });
     this.bindQrToggle('btn-mds-qr', 'mds-qr-panel');
   },
