@@ -4740,3 +4740,183 @@ body.has-mobile-return-banner #history-top-back-bar {
     display: none !important;
   }
 }
+
+/* ============================================================
+   日本語表記・ボタン1行化・孤立行防止（html:21px の rem 膨張対策）
+   ============================================================ */
+.nowrap-tail {
+  white-space: nowrap;
+  display: inline;
+}
+
+/* QRコード直下の案内文（全幅で1行に収める） */
+.dev-link-qr-hint {
+  font-size: clamp(13px, 3.5vw, 15px);
+  letter-spacing: -0.01em;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+/* 戻りバナー（全幅で1行に収める） */
+.mobile-shiori-return-btn {
+  font-size: clamp(13.5px, 3.6vw, 15px);
+  white-space: nowrap;
+}
+
+/* スマホ当日しおり下部：2ボタン比率＋折りたたみ見出しの1行化 */
+#step-confirmed.is-mobile-day-view .mds-footer-primary {
+  grid-template-columns: 1.25fr 1fr;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+#step-confirmed.is-mobile-day-view .btn-mds-footer-main {
+  font-size: clamp(13px, 3.5vw, 15px);
+  padding: 11px 6px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  gap: 4px;
+  line-height: 1.25;
+}
+
+#step-confirmed.is-mobile-day-view .confirmed-more-tools {
+  padding: 8px;
+}
+
+#step-confirmed.is-mobile-day-view .confirmed-more-tools-summary {
+  font-size: clamp(13px, 3.3vw, 14.5px);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+
+#step-confirmed.is-mobile-day-view .confirmed-footer-grid {
+  gap: 6px;
+}
+
+@media screen and (max-width: 600px) {
+  .btn-footer-main {
+    font-size: clamp(14px, 3.8vw, 16px);
+    padding: 11px 10px;
+    white-space: nowrap;
+    gap: 6px;
+  }
+
+  .btn-footer-util {
+    font-size: clamp(13px, 3.3vw, 14px);
+    padding: 10px 6px;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    gap: 4px;
+    line-height: 1.25;
+  }
+
+  .page-header h1 {
+    font-size: clamp(20px, 5.8vw, 26px);
+    text-wrap: balance;
+    line-break: strict;
+  }
+
+  .page-header p {
+    font-size: clamp(13px, 3.4vw, 15px);
+    text-wrap: balance;
+    line-break: strict;
+  }
+
+  .history-card h3 {
+    font-size: clamp(15px, 4.2vw, 17px);
+    text-wrap: balance;
+    line-break: strict;
+  }
+
+  .history-empty {
+    font-size: 14px;
+    line-height: 1.65;
+    line-break: strict;
+    text-align: left;
+  }
+
+  .mds-drive-prompt p {
+    font-size: 14px;
+    line-height: 1.55;
+    line-break: strict;
+    text-wrap: balance;
+  }
+
+  .btn-drive {
+    font-size: 13.5px;
+    white-space: nowrap;
+    padding: 8px 14px;
+  }
+
+  .mobile-day-shiori .timeline-title {
+    font-size: clamp(15px, 4.2vw, 17px);
+    line-height: 1.4;
+    line-break: strict;
+    text-wrap: balance;
+  }
+
+  .luggage-label-title {
+    font-size: 15px;
+    line-break: strict;
+  }
+
+  .luggage-label-desc,
+  #luggage-description {
+    font-size: 14px;
+    line-height: 1.6;
+    line-break: strict;
+  }
+
+  /* 旅の記録ページ（html:21px の rem 膨張を抑え、1行収まりと読みやすさを両立） */
+  #step-history .page-header {
+    margin-bottom: 1rem !important;
+    padding-top: 0.75rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .history-current-meta {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .acm-title {
+    font-size: clamp(14.5px, 4vw, 16px);
+    white-space: nowrap;
+  }
+
+  .history-record-title {
+    font-size: 15.5px;
+  }
+
+  .history-diff-row {
+    font-size: 14px;
+  }
+
+  .history-custom-list li {
+    font-size: 14.5px;
+  }
+
+  .trip-memo-label {
+    font-size: 14.5px;
+  }
+
+  .history-matrix-details summary {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  #btn-submit-input,
+  #btn-generate-final,
+  #btn-back-hotels,
+  #btn-back-yahoo,
+  #btn-back-from-history,
+  #btn-back-from-history-top,
+  #btn-open-history,
+  .btn-dev-link {
+    white-space: nowrap;
+    font-size: clamp(13.5px, 3.6vw, 16px);
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}

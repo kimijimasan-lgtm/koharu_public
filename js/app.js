@@ -3272,7 +3272,7 @@ const App = {
         currentEl.innerHTML = `
           <div class="history-card history-current-card">
             <h3>💰 今回の旅の金額を入力（3日分）</h3>
-            <p class="history-current-meta">${this.escapeHtml(metaParts.join(' ／ '))}</p>
+            <p class="history-current-meta">${metaParts.map((p) => `<span class="nowrap-tail">${this.escapeHtml(p)}</span>`).join(' ／ ')}</p>
             ${this.renderActualCostMatrix(curCosts, { primary: false, title: '' })}
             <div class="trip-memo-box" style="margin-top:10px;">
               <label class="trip-memo-label" for="history-current-memo">📝 今回のふりかえりメモ</label>
@@ -3621,12 +3621,23 @@ const App = {
     return `<div class="route-missing-note no-print">📷 Yahoo!乗換案内のスクショを添付すると、ここに実際の乗換経路が表示されます。</div>`;
   },
 
+  formatTitleWithMapIcon(title, escape = false) {
+    const chars = Array.from(String(title == null ? '' : title));
+    const esc = (s) => (escape ? this.escapeHtml(s) : s);
+    if (chars.length <= 2) {
+      return `<span class="nowrap-tail">${esc(chars.join(''))}<span class="map-icon">📍</span></span>`;
+    }
+    const head = chars.slice(0, -2).join('');
+    const tail = chars.slice(-2).join('');
+    return `${esc(head)}<span class="nowrap-tail">${esc(tail)}<span class="map-icon">📍</span></span>`;
+  },
+
   renderTimeline(events) {
     let html = '<div class="timeline">';
     events.forEach(e => {
       let titleHtml = e.title;
       if (e.mapsUrl) {
-        titleHtml = `<a href="${e.mapsUrl}" target="_blank" rel="noopener" class="map-link">${e.title}<span class="map-icon">📍</span></a>`;
+        titleHtml = `<a href="${e.mapsUrl}" target="_blank" rel="noopener" class="map-link">${this.formatTitleWithMapIcon(e.title, false)}</a>`;
       }
       
       if (e.type === 'transfer') {
@@ -4240,7 +4251,7 @@ const App = {
     let html = '<div class="timeline">';
     events.forEach((e) => {
       const titleHtml = e.mapsUrl
-        ? `<a href="${this.escapeHtml(e.mapsUrl)}" target="_blank" rel="noopener" class="map-link">${this.escapeHtml(e.title)}<span class="map-icon">📍</span></a>`
+        ? `<a href="${this.escapeHtml(e.mapsUrl)}" target="_blank" rel="noopener" class="map-link">${this.formatTitleWithMapIcon(e.title, true)}</a>`
         : this.escapeHtml(e.title);
 
       if (e.type === 'transfer') {
@@ -4292,7 +4303,7 @@ const App = {
         return `<div class="mds-route-card"><div class="mds-route-card-title">🚄 ${this.escapeHtml(label)}（Yahoo!乗換案内）</div><img src="${src}" alt="${this.escapeHtml(alt)}"></div>`;
       }
       if (!signedIn && window.KoharuDriveSync && KoharuDriveSync.isConfigured()) {
-        return `<div class="mds-drive-prompt"><p>☁️ Googleドライブと連携すると、${this.escapeHtml(label)}のスクショを表示できます。</p><button type="button" class="btn-drive btn-drive-primary btn-mds-drive-connect">Googleドライブと連携する</button></div>`;
+        return `<div class="mds-drive-prompt"><p>☁️ Googleドライブと連携すると、<br>${this.escapeHtml(label)}のスクショを表示できます。</p><button type="button" class="btn-drive btn-drive-primary btn-mds-drive-connect">Googleドライブと連携する</button></div>`;
       }
       return '';
     };
@@ -4584,6 +4595,7 @@ const App = {
     .timeline-title { font-size: 0.96rem; font-weight: 700; }
     .map-link { color: inherit; text-decoration: none; overflow-wrap: anywhere; word-break: break-word; }
     .map-icon { font-size: 0.78rem; margin-left: 3px; opacity: 0.7; }
+    .nowrap-tail { white-space: nowrap; display: inline; }
     .timeline-detail { font-size: 0.82rem; color: #4a5968; line-height: 1.5; }
     .rl-badge { display: inline-block; margin-left: 5px; padding: 0 6px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; vertical-align: middle; }
     .rl-caveat { font-size: 0.78rem; color: #8a5a00; background: #fff8e6; padding: 4px 8px; border-radius: 6px; margin-top: 4px; line-break: strict; }
