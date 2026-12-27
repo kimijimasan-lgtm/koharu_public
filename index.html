@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>こはる 北海道編 — 疲れない旅プランナー</title>
-  <link rel="stylesheet" href="css/style.css?v=14">
+  <link rel="stylesheet" href="css/style.css?v=19">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌸</text></svg>">
 
   <style>
@@ -26,7 +26,7 @@
   <!-- ======================== -->
   <div id="step-input" class="step active">
     <div class="container">
-      <div class="page-header" style="text-align: center; margin-bottom: 2rem;">
+      <div class="page-header" style="text-align: center; margin-bottom: 0.75rem;">
         <h1 style="text-align: center;">『こはる』旅の条件</h1>
         <p id="top-subtitle" style="text-align: center;">北海道・片道５時間以内で到着。<br>２泊３日の疲れない旅を設計します。</p>
         <div class="header-partner-badges" style="display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; gap: 12px; margin-top: 1.25rem;">
@@ -39,26 +39,25 @@
               <span style="font-size: 0.75rem; color: #666; display: block; margin-top: 1px;">（無料版で十分です）</span>
             </div>
           </div>
-          <div class="header-partner-badge header-drive-badge" style="display: flex; align-items: center; gap: 12px; background: #fff; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--color-border); box-shadow: var(--shadow-sm); min-height: 74px; min-width: 0; text-align: left;">
-            <div class="drive-badge-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M17.5 19H7a4 4 0 0 1-.8-7.92A5.5 5.5 0 0 1 17 10a4 4 0 0 1 .5 9Z"></path>
-                <path d="M12 12v5"></path>
-                <path d="m9.5 14.5 2.5-2.5 2.5 2.5"></path>
-              </svg>
+          <div class="header-right-stack">
+            <div class="header-partner-badge header-drive-mini">
+              <div class="drive-badge-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M17.5 19H7a4 4 0 0 1-.8-7.92A5.5 5.5 0 0 1 17 10a4 4 0 0 1 .5 9Z"></path>
+                  <path d="M12 12v5"></path>
+                  <path d="m9.5 14.5 2.5-2.5 2.5 2.5"></path>
+                </svg>
+              </div>
+              <div class="header-drive-mini-text">
+                <span class="header-drive-mini-label">データ保存・同期（無料）</span>
+                <span class="header-drive-mini-title" style="display:block;"><strong>Googleドライブ</strong>で自動共有</span>
+                <span class="header-drive-mini-sub">スクショ・記録・持ち物を同期</span>
+              </div>
             </div>
-            <div style="font-size: 0.85rem; line-height: 1.35; color: #444; min-width: 0;">
-              <span style="font-size: 0.72rem; color: #1f6fb2; font-weight: bold; display: block; letter-spacing: 0.5px;">データ保存・同期</span>
-              <strong>Googleドライブ</strong>で<br>自動共有
-              <span style="font-size: 0.75rem; color: #666; display: block; margin-top: 1px;">乗換スクショ・記録・持ち物を同期</span>
-              <span style="font-size: 0.72rem; color: #777; display: block; margin-top: 1px;">（無料／未ログインでも端末内で利用可）</span>
-            </div>
+            <button type="button" id="btn-open-history" class="btn btn-secondary btn-open-history header-history-btn no-print">📊 旅の記録・ふりかえりを見る</button>
           </div>
         </div>
       </div>
-
-      
-      
 
       <div id="drive-sync-bar" class="drive-sync-bar no-print">
         <div class="drive-sync-main">
@@ -66,19 +65,18 @@
             <span class="drive-sync-title">☁️ Googleドライブ連携</span>
             <span id="drive-sync-state" class="drive-sync-state">未連携（端末内に自動保存）</span>
           </div>
-          <div class="drive-sync-actions">
-            <button type="button" id="btn-drive-connect" class="btn-drive btn-drive-primary">Googleドライブと連携する</button>
-            <button type="button" id="btn-drive-sync-now" class="btn-drive" hidden>🔄 今すぐ同期</button>
-            <button type="button" id="btn-drive-signout" class="btn-drive btn-drive-ghost" hidden>連携解除</button>
+          <div class="drive-sync-right">
+            <div class="drive-sync-actions">
+              <button type="button" id="btn-drive-connect" class="btn-drive btn-drive-primary">Googleドライブと連携する</button>
+              <button type="button" id="btn-drive-sync-now" class="btn-drive" hidden>🔄 今すぐ同期</button>
+              <button type="button" id="btn-drive-signout" class="btn-drive btn-drive-ghost" hidden>連携解除</button>
+            </div>
+            <p id="drive-sync-message" class="drive-sync-msg drive-sync-meta" hidden></p>
           </div>
         </div>
-        <p id="drive-sync-message" class="drive-sync-msg" hidden></p>
       </div>
 
       <div id="previous-trip-suggestion" class="prev-trip-suggestion no-print" hidden></div>
-      <div class="history-entry-bar no-print">
-        <button type="button" id="btn-open-history" class="btn btn-secondary btn-open-history">📊 旅の記録・ふりかえりを見る</button>
-      </div>
 
       <form id="form-input">
         <!-- 公開版：自宅住所欄は削除（個人情報保護のため） -->
@@ -263,8 +261,8 @@
           <div class="upload-container no-print">
             <p style="font-size: 0.85rem; color: #555; margin-bottom: 1rem; text-align: center;">※画像枠をタップして写真を選択してください</p>
             
-            <div class="screenshot-slots" id="screenshot-slots-container" style="display: flex; gap: 15px; justify-content: center; flex-wrap: wrap;">
-              <div class="screenshot-slot" id="slot-container-1" tabindex="0" style="flex: 1; min-width: 150px; max-width: 250px;">
+            <div class="screenshot-slots" id="screenshot-slots-container">
+              <div class="screenshot-slot" id="slot-container-1" tabindex="0">
                 <input type="file" id="upload-1" accept="image/*" style="display:none;" />
                 <div class="slot-content" id="slot-content-1">
                   <span class="slot-icon">🖼️</span><br>
@@ -275,7 +273,7 @@
                 <button type="button" class="slot-delete" id="delete-1" style="display:none;">✕</button>
               </div>
 
-              <div class="screenshot-slot" id="slot-container-3" tabindex="0" style="flex: 1; min-width: 150px; max-width: 250px;">
+              <div class="screenshot-slot" id="slot-container-3" tabindex="0">
                 <input type="file" id="upload-3" accept="image/*" style="display:none;" />
                 <div class="slot-content" id="slot-content-3">
                   <span class="slot-icon">🖼️</span><br>
@@ -298,19 +296,21 @@
         
         <div class="arrival-departure-input" style="background:white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); margin-bottom: 20px;">
           <h3 style="margin-top:0; font-size: 1.1rem; color: var(--color-primary); border-bottom: 2px solid #eef2f9; padding-bottom: 10px;">⏰ 乗換アプリで調べた「<span id="yahoo-data-station-name-1">函館駅</span>」の到着/出発時間を教えてください</h3>
-          <p style="font-size:0.9rem; color:#666; margin-bottom:15px;">※この時間をもとに、<span id="yahoo-data-dest-name">函館</span>での正確な滞在スケジュールを自動生成します。<strong style="color:#c0392b;">両方とも入力が必須です。</strong></p>
+          <p style="font-size:0.9rem; color:#666; margin-bottom:15px;">※スクショを貼ると自動で読み取ります（違っていれば手で直せます）。この時間をもとに、<span id="yahoo-data-dest-name">函館</span>での滞在スケジュールを作成します。<strong style="color:#c0392b; white-space:nowrap;">両方とも必須です。</strong></p>
 
           <!-- 初期値は意図的に空にしている。既定値(旧: 14:00 / 13:00)を入れると、
                利用者が何も入力していないのに入力済みに見え、架空の時刻で行程が
                組まれてしまうため（未入力を検出できるようにする） -->
           <div style="display:flex; gap: 20px; flex-wrap: wrap; margin-top: 15px;">
             <div style="flex:1; min-width: 200px;">
-              <label style="font-weight:bold; color:#444; display:block; margin-bottom:5px;">行き：<span id="yahoo-data-station-name-2">函館駅</span>への到着時刻 <span style="color:#c0392b;">※必須</span></label>
+              <label style="font-weight:bold; color:#444; display:block; margin-bottom:5px;">行き：<span id="yahoo-data-station-name-2">函館駅</span>への到着時刻 <span style="color:#c0392b; white-space:nowrap;">※必須</span></label>
               <input type="time" id="hakodate-arrival-time" required style="width:100%; padding: 12px; font-size:1.4rem; border-radius: 8px; border:2px solid #ccc; text-align:center;">
+              <p id="ocr-status-arrival" class="ocr-time-status" role="status" hidden></p>
             </div>
             <div style="flex:1; min-width: 200px;">
-              <label style="font-weight:bold; color:#444; display:block; margin-bottom:5px;">帰り：<span id="yahoo-data-station-name-3">函館駅</span>からの出発時刻 <span style="color:#c0392b;">※必須</span></label>
+              <label style="font-weight:bold; color:#444; display:block; margin-bottom:5px;">帰り：<span id="yahoo-data-station-name-3">函館駅</span>からの出発時刻 <span style="color:#c0392b; white-space:nowrap;">※必須</span></label>
               <input type="time" id="hakodate-departure-time" required style="width:100%; padding: 12px; font-size:1.4rem; border-radius: 8px; border:2px solid #ccc; text-align:center;">
+              <p id="ocr-status-departure" class="ocr-time-status" role="status" hidden></p>
             </div>
           </div>
         </div>
@@ -324,11 +324,7 @@
           <div class="dev-link-panel" hidden>
             <div class="dev-link-qr" aria-label="スマホ読み込み用QRコード"></div>
             <p class="dev-link-qr-hint">📷 スマホのカメラで読み取ってください</p>
-            <p class="dev-link-local-note" hidden></p>
-            <p class="dev-link-note"><span class="ph">入力内容を</span><span class="ph">QRとリンクにします。</span><span class="ph">Googleドライブ連携中は</span><span class="ph">スクショも自動で</span><span class="ph">スマホに届きます。</span></p>
-            <textarea class="dev-link-out" readonly rows="4"></textarea>
-            <p class="dev-link-meta" role="status"></p>
-            <button type="button" class="btn btn-primary btn-dev-link-copy">📋 コピーする</button>
+            <p class="dev-link-error" role="status" hidden></p>
           </div>
         </div>
 
@@ -344,36 +340,6 @@
     <!-- ======================== -->
     <div id="step-confirmed" class="step">
       <div class="container">
-  
-        <div class="confirmed-actions top-actions no-print" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; text-align: center;">
-          <!-- onclick を使わずJSで束ねる。印刷前に「モバイル幅だけの並べ替え」を
-               2カラム構造へ戻す必要があるため（beforeprint を発火しない環境がある） -->
-          <button type="button" id="btn-print" class="btn btn-primary" style="font-size: 1.4rem; padding: 15px; user-select: none; box-shadow: 0 4px 10px rgba(0,0,0,0.15);">🖨️ 印刷する</button>
-          <button type="button" id="btn-day-view-toggle" class="btn btn-secondary" style="font-size: 1rem; padding: 12px; user-select: none;">📱 スマホ当日用しおり（1〜3日目）を見る</button>
-          <button type="button" id="btn-export-mobile-shiori" class="btn btn-secondary" style="font-size: 1rem; padding: 12px; user-select: none;">💾 スマホ用しおりを保存（HTML）</button>
-          <button type="button" id="btn-open-history-from-confirmed" class="btn btn-secondary" style="font-size: 1rem; padding: 10px; user-select: none;">📊 旅の記録・ふりかえりを見る</button>
-          <button type="button" id="btn-back-to-yahoo-from-confirmed" class="btn btn-secondary" style="font-size: 1rem; padding: 10px; user-select: none;">🔙 前のページに戻る（画像を貼り直す）</button>
-          <!-- 開発者確認用：入力内容をURLにして、スマホで同じ行程を開く（画像は含まない） -->
-          <div class="dev-link-box">
-            <button type="button" class="btn btn-secondary btn-dev-link" style="font-size: 1rem; padding: 10px; user-select: none;">📱 スマホ用QRコードを表示</button>
-            <div class="dev-link-panel" hidden>
-              <div class="dev-link-qr" aria-label="スマホ読み込み用QRコード"></div>
-              <p class="dev-link-qr-hint">📷 スマホのカメラで読み取ってください</p>
-              <p class="dev-link-local-note" hidden></p>
-              <p class="dev-link-note"><span class="ph">入力内容を</span><span class="ph">QRとリンクにします。</span><span class="ph">Googleドライブ連携中は</span><span class="ph">スクショも自動で</span><span class="ph">スマホに届きます。</span></p>
-              <textarea class="dev-link-out" readonly rows="4"></textarea>
-              <p class="dev-link-meta" role="status"></p>
-              <button type="button" class="btn btn-primary btn-dev-link-copy">📋 コピーする</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="no-print" style="margin-bottom: 20px;">
-          <button type="button" id="btn-howto-open" style="width: 100%; background: #fff5f5; color: #d9534f; border: 2px solid #d9534f; padding: 12px; border-radius: 8px; cursor: pointer; text-align: center; box-shadow: 0 4px 6px rgba(217, 83, 79, 0.1); font-weight: bold; font-size: 0.95rem; line-height: 1.5;">
-            👉 📖 このアプリの使い方と印刷手順を読む
-          </button>
-        </div>
-  
         <div id="mobile-day-shiori" class="mobile-day-shiori no-print" hidden></div>
 
         <div id="confirmed-content">
@@ -385,9 +351,19 @@
         <!-- 印刷専用：改札での切符の出し方（行き／帰りを左右2カラムで最後の1ページに） -->
         <div id="print-ticket-guide"></div>
   
-        <div class="confirmed-actions no-print" style="margin-top: 30px; display: flex; justify-content: center; gap: 20px;">
-          <button type="button" id="btn-top" class="btn btn-secondary">⬆️ トップ位置に戻る</button>
-          <button type="button" id="btn-new-trip" class="btn btn-secondary">新しい旅を計画する</button>
+        <div class="confirmed-footer-tools no-print">
+          <div class="confirmed-footer-primary">
+            <button type="button" id="btn-print" class="btn btn-primary btn-footer-main">🖨️ 印刷する</button>
+            <button type="button" id="btn-day-view-toggle" class="btn btn-secondary btn-footer-main">📱 当日用しおり（1〜3日目）</button>
+          </div>
+          <div class="confirmed-footer-grid">
+            <button type="button" id="btn-export-mobile-shiori" class="btn btn-secondary btn-footer-util">💾 HTML保存</button>
+            <button type="button" id="btn-open-history-from-confirmed" class="btn btn-secondary btn-footer-util">📊 旅の記録</button>
+            <button type="button" id="btn-back-to-yahoo-from-confirmed" class="btn btn-secondary btn-footer-util">🔙 画像を貼り直す</button>
+            <button type="button" id="btn-howto-open" class="btn btn-secondary btn-footer-util btn-footer-howto">📖 使い方・印刷手順</button>
+            <button type="button" id="btn-top" class="btn btn-secondary btn-footer-util">⬆️ トップへ戻る</button>
+            <button type="button" id="btn-new-trip" class="btn btn-secondary btn-footer-util">✨ 新しい旅を計画</button>
+          </div>
         </div>
       </div>
     </div>
@@ -408,12 +384,14 @@
               <span class="drive-sync-title">☁️ Googleドライブ連携</span>
               <span id="history-drive-state" class="drive-sync-state">未連携（端末内に自動保存）</span>
             </div>
-            <div class="drive-sync-actions">
-              <button type="button" id="btn-history-drive-connect" class="btn-drive btn-drive-primary">連携する</button>
-              <button type="button" id="btn-history-drive-sync" class="btn-drive" hidden>🔄 今すぐ同期</button>
+            <div class="drive-sync-right">
+              <div class="drive-sync-actions">
+                <button type="button" id="btn-history-drive-connect" class="btn-drive btn-drive-primary">連携する</button>
+                <button type="button" id="btn-history-drive-sync" class="btn-drive" hidden>🔄 今すぐ同期</button>
+              </div>
+              <p id="history-drive-message" class="drive-sync-msg drive-sync-meta" hidden></p>
             </div>
           </div>
-          <p id="history-drive-message" class="drive-sync-msg" hidden></p>
         </div>
 
         <div id="history-summary-area"></div>
@@ -437,9 +415,9 @@
 
   <script src="js/vendor/lz-string.min.js?v=1"></script>
   <script src="js/vendor/qrcode.js?v=1"></script>
-  <script src="js/drive-sync.js?v=2"></script>
-  <script src="js/data.js?v=20"></script>
-  <script src="js/app.js?v=20"></script>
+  <script src="js/drive-sync.js?v=3"></script>
+  <script src="js/data.js?v=25"></script>
+  <script src="js/app.js?v=25"></script>
 
   <!-- OCR Modal -->
   <div id="ocr-modal" class="ocr-modal-backdrop" style="display:none;">

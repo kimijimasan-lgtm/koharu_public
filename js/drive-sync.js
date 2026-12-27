@@ -451,6 +451,20 @@
     const remoteCosts = (remote.actualCosts && typeof remote.actualCosts === 'object') ? remote.actualCosts : {};
     const costKeys = new Set(Object.keys(localCosts).concat(Object.keys(remoteCosts)));
     const fields = ['shinkansen', 'accommodation', 'taxi', 'food'];
+    const normDays = (obj, f) => {
+      const raw = obj && obj.days && Array.isArray(obj.days[f]) ? obj.days[f] : null;
+      if (raw) {
+        return [0, 1, 2].map((i) => (typeof raw[i] === 'number' && isFinite(raw[i]) && raw[i] >= 0 ? Math.round(raw[i]) : null));
+      }
+      if (obj && typeof obj[f] === 'number' && isFinite(obj[f]) && obj[f] >= 0) {
+        return [Math.round(obj[f]), null, null];
+      }
+      return [null, null, null];
+    };
+    const sumDays = (arr) => {
+      const filled = arr.filter((v) => v != null && isFinite(v));
+      return filled.length ? filled.reduce((a, b) => a + b, 0) : null;
+    };
     costKeys.forEach((k) => {
       const l = localCosts[k] && typeof localCosts[k] === 'object' ? localCosts[k] : null;
       const r = remoteCosts[k] && typeof remoteCosts[k] === 'object' ? remoteCosts[k] : null;
@@ -461,11 +475,13 @@
       const rTs = Number(r.updatedAtMs) || 0;
       const primary = lTs >= rTs ? l : r;
       const secondary = lTs >= rTs ? r : l;
-      const merged = { updatedAtMs: Math.max(lTs, rTs) };
+      const merged = { updatedAtMs: Math.max(lTs, rTs), days: {} };
       fields.forEach((f) => {
-        if (typeof primary[f] === 'number' && isFinite(primary[f])) merged[f] = Math.round(primary[f]);
-        else if (typeof secondary[f] === 'number' && isFinite(secondary[f])) merged[f] = Math.round(secondary[f]);
-        else merged[f] = null;
+        const pd = normDays(primary, f);
+        const sd = normDays(secondary, f);
+        const dArr = [0, 1, 2].map((i) => (pd[i] != null ? pd[i] : sd[i]));
+        merged.days[f] = dArr;
+        merged[f] = sumDays(dArr);
       });
       actualCosts[k] = merged;
     });

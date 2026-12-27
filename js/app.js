@@ -113,13 +113,14 @@ const App = {
     document.getElementById('btn-back-to-yahoo-from-confirmed').addEventListener('click', () => this.showStep('yahoo-data'));
     document.getElementById('btn-generate-final').addEventListener('click', () => this.generateFinalItinerary());
 
-    // 時刻を入力し直したら、未入力エラーの表示と赤枠をその場で解除する
+    // 時刻を入力し直したら、未入力エラーの表示と赤枠・OCRステータスをその場で解除する
     ['hakodate-arrival-time', 'hakodate-departure-time'].forEach((id) => {
       const el = document.getElementById(id);
       if (!el) return;
       el.addEventListener('input', () => {
         if (el.value.trim()) el.classList.remove('input-missing');
         if (this.validateYahooData().ok) this.clearYahooDataError();
+        this.setOcrTimeStatus(id === 'hakodate-arrival-time' ? 1 : 3, '', '');
       });
     });
 
@@ -419,9 +420,9 @@ const App = {
       if (mode === 'day') {
         this.setMobileDayView(true);
         this.switchMobileDayTab('day1');
-        this.showRestoreNotice(driveLoadedImages
-          ? 'リンクと|Googleドライブから|当日用しおりを開きました。'
-          : 'リンクから|当日用しおりを|開きました。');
+        // 当日用しおりは最上部からすぐ予定を見せるため、正常復元時のバナーは出さない
+        const noticeEl = document.getElementById('restore-notice');
+        if (noticeEl) noticeEl.hidden = true;
       } else {
         this.showRestoreNotice(driveLoadedImages
           ? 'リンクから|行程を復元し、|Googleドライブから|スクショも読み込みました。'
@@ -449,50 +450,37 @@ const App = {
     box.hidden = false;
   },
 
-  // 「このリンクをスマホで開く」ボタン群の動作（ヤフー入力画面・確定画面の両方に置く）
+  // 「スマホ用QRコードを表示」ボタン群の動作（ヤフー入力画面・確定画面の両方に置く）
   bindShareLinkButtons() {
     document.querySelectorAll('.dev-link-box').forEach((box) => {
       const openBtn = box.querySelector('.btn-dev-link');
       const panel = box.querySelector('.dev-link-panel');
       const qrBox = box.querySelector('.dev-link-qr');
-      const localNote = box.querySelector('.dev-link-local-note');
-      const out = box.querySelector('.dev-link-out');
-      const meta = box.querySelector('.dev-link-meta');
-      const copyBtn = box.querySelector('.btn-dev-link-copy');
+      const errBox = box.querySelector('.dev-link-error');
+      if (!openBtn || !panel) return;
 
-      const copy = async () => {
-        out.focus();
-        out.select();
-        try {
-          await navigator.clipboard.writeText(out.value);
-          return true;
-        } catch (e) {
-          // clipboard API が使えない環境（http等）では旧来の方法で試す
-          try { return document.execCommand('copy'); } catch (e2) { return false; }
+      openBtn.addEventListener('click', () => {
+        if (!panel.hidden) {
+          panel.hidden = true;
+          return;
         }
-      };
-
-      // 結果メッセージは文節ごとに折り返さない形で表示する（phrasesHtml参照）
-      const say = (text) => { meta.innerHTML = this.phrasesHtml(text); };
-      const copiedMsg = (len) => `コピーしました。|（${len}文字）|スマホに送って|開いてください。`;
-      const failedMsg = (len) => `自動コピーが|できなかったため、|上の枠を長押しして|コピーしてください。|（${len}文字）`;
-
-      openBtn.addEventListener('click', async () => {
         let url;
         try {
           url = this.buildShareUrl();
         } catch (e) {
           panel.hidden = false;
           if (qrBox) qrBox.innerHTML = '';
-          if (localNote) localNote.hidden = true;
-          out.value = '';
-          // e.message はコード内の固定文言のみ（利用者の入力は含まない）
-          say(`リンクを作れませんでした：|${e.message}`);
+          if (errBox) {
+            errBox.textContent = `QRコードを作れませんでした：${e.message}`;
+            errBox.hidden = false;
+          }
           return;
         }
         panel.hidden = false;
-        out.value = url;
-
+        if (errBox) {
+          errBox.textContent = '';
+          errBox.hidden = true;
+        }
         if (qrBox) {
           qrBox.innerHTML = '';
           if (typeof QRCode !== 'undefined') {
@@ -504,27 +492,16 @@ const App = {
                 correctLevel: QRCode.CorrectLevel.L,
               });
             } catch (err) {
-              qrBox.textContent = 'QRコードの作成に失敗しました。下のリンクをコピーしてください。';
+              if (errBox) {
+                errBox.textContent = 'QRコードの作成に失敗しました。';
+                errBox.hidden = false;
+              }
             }
-          } else {
-            qrBox.textContent = 'QRライブラリが読み込めませんでした。下のリンクをコピーしてください。';
+          } else if (errBox) {
+            errBox.textContent = 'QRライブラリが読み込めませんでした。';
+            errBox.hidden = false;
           }
         }
-
-        if (localNote) {
-          if (this.isLocalOrigin()) {
-            localNote.innerHTML = this.phrasesHtml('公開URL向けの|QRを表示中です。|手元の新機能を|スマホへ反映するには|公開更新が必要です。');
-            localNote.hidden = false;
-          } else {
-            localNote.hidden = true;
-          }
-        }
-
-        say((await copy()) ? copiedMsg(url.length) : failedMsg(url.length));
-      });
-
-      copyBtn.addEventListener('click', async () => {
-        say((await copy()) ? copiedMsg(out.value.length) : failedMsg(out.value.length));
       });
     });
   },
@@ -1905,24 +1882,47 @@ const App = {
   },
 
   // 保存されている「実際の金額」を読み込む。壊れたデータや範囲外の値は
-  // 無視して未入力（null）扱いにする
+  // 無視して未入力（null）扱いにする。3日分マトリックス（days）も保持し、
+  // 旧データ（days なし）は1日目に入れた形で後方互換を維持する
+  normalizeActualCosts(rawObj) {
+    const num = (v) => (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 999999) ? Math.round(v) : null;
+    const src = (rawObj && typeof rawObj === 'object') ? rawObj : {};
+    const days = {};
+    const totals = {};
+    this.ACTUAL_COST_FIELDS.forEach((f) => {
+      const rawArr = (src.days && Array.isArray(src.days[f])) ? src.days[f] : null;
+      if (rawArr) {
+        days[f] = [num(rawArr[0]), num(rawArr[1]), num(rawArr[2])];
+      } else {
+        const legacy = num(src[f]);
+        days[f] = [legacy, null, null];
+      }
+      const filled = days[f].filter((v) => v != null);
+      totals[f] = filled.length ? filled.reduce((a, b) => a + b, 0) : null;
+    });
+    return {
+      shinkansen: totals.shinkansen,
+      accommodation: totals.accommodation,
+      taxi: totals.taxi,
+      food: totals.food,
+      days,
+    };
+  },
+
   loadActualCosts(key) {
-    const empty = { shinkansen: null, accommodation: null, taxi: null, food: null };
     try {
       const raw = localStorage.getItem(key);
-      if (!raw) return empty;
-      const parsed = JSON.parse(raw);
-      const num = (v) => (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 999999) ? Math.round(v) : null;
-      return {
-        shinkansen: num(parsed.shinkansen), accommodation: num(parsed.accommodation),
-        taxi: num(parsed.taxi), food: num(parsed.food),
-      };
-    } catch (e) { return empty; }
+      if (!raw) return this.normalizeActualCosts(null);
+      return this.normalizeActualCosts(JSON.parse(raw));
+    } catch (e) {
+      return this.normalizeActualCosts(null);
+    }
   },
 
   saveActualCosts(key, values) {
     try {
-      localStorage.setItem(key, JSON.stringify(values));
+      const normalized = this.normalizeActualCosts(values);
+      localStorage.setItem(key, JSON.stringify(normalized));
       const metaMap = this.loadActualCostMeta();
       metaMap[key] = Date.now();
       localStorage.setItem(this.ACTUAL_COST_META_KEY, JSON.stringify(metaMap));
@@ -1976,14 +1976,101 @@ const App = {
     `;
   },
 
-  // costHtml 組み立て後に呼ぶ。入力イベントを束ね、入力のたびに
-  // ①印刷用spanの更新 ②実際の合計の再計算 ③localStorageへの保存 ④旅の記録DB更新 を行う
+  // 3日分の「実際の金額」2次元マトリックス（項目×1〜3日目＋小計＋日別合計）を描画
+  renderActualCostMatrix(actualValues) {
+    const norm = this.normalizeActualCosts(actualValues);
+    const rows = [
+      { field: 'shinkansen', label: '🚅 往復交通費' },
+      { field: 'accommodation', label: '🏨 宿泊代' },
+      { field: 'taxi', label: '🚌 現地移動費' },
+      { field: 'food', label: '🍽️ 飲食代' },
+    ];
+    const fmt = (v) => (v == null ? '—' : `¥${v.toLocaleString()}`);
+    const dayTotals = [0, 1, 2].map((d) => {
+      const vals = rows.map((r) => norm.days[r.field][d]).filter((v) => v != null);
+      return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
+    });
+    const grandTotal = this.computeActualTotal(norm);
+
+    const bodyRows = rows.map((r) => {
+      const cells = [0, 1, 2].map((d) => {
+        const val = norm.days[r.field][d];
+        return `
+          <td class="acm-day-cell" data-day-label="${d + 1}日目">
+            <span class="actual-cost-input-wrap acm-input-wrap no-print">
+              <span class="actual-cost-yen">¥</span>
+              <input type="text" inputmode="numeric" class="actual-cost-input actual-cost-day-input"
+                     data-field="${r.field}" data-day="${d}" placeholder="0" maxlength="9"
+                     aria-label="${r.label} ${d + 1}日目"
+                     value="${val == null ? '' : val.toLocaleString()}">
+            </span>
+            <span class="actual-cost-print" data-field="${r.field}" data-day="${d}">${this.renderActualCostPrintInner(val)}</span>
+          </td>`;
+      }).join('');
+      return `
+        <tr class="acm-row">
+          <th scope="row" class="acm-item-label">${r.label}</th>
+          ${cells}
+          <td class="acm-subtotal-cell" data-row-subtotal="${r.field}">${fmt(norm[r.field])}</td>
+        </tr>`;
+    }).join('');
+
+    return `
+      <div class="actual-cost-matrix-wrap">
+        <h4 class="acm-title">📝 実際の金額（3日分・日別入力）</h4>
+        <table class="actual-cost-matrix">
+          <thead>
+            <tr>
+              <th class="acm-th-item">項目</th>
+              <th>1日目</th>
+              <th>2日目</th>
+              <th>3日目</th>
+              <th class="acm-th-sub">小計</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${bodyRows}
+          </tbody>
+          <tfoot>
+            <tr class="acm-total-row">
+              <th scope="row" class="acm-total-label">日別合計</th>
+              <td id="actual-day-total-0" class="acm-day-total" data-day-label="1日目">${fmt(dayTotals[0])}</td>
+              <td id="actual-day-total-1" class="acm-day-total" data-day-label="2日目">${fmt(dayTotals[1])}</td>
+              <td id="actual-day-total-2" class="acm-day-total" data-day-label="3日目">${fmt(dayTotals[2])}</td>
+              <td id="actual-total-cell" class="acm-grand-total">${fmt(grandTotal)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    `;
+  },
+
+  // costHtml 組み立て後に呼ぶ。3日分マトリックスの入力イベントを束ね、入力のたびに
+  // ①印刷用span ②項目小計 ③日別合計 ④実際の合計 ⑤localStorage ⑥旅の記録DB を更新する
   bindActualCostInputs(key, meta = null) {
     const card = document.querySelector('.cost-summary-card');
     if (!card) return;
     const values = this.loadActualCosts(key);
     const totalCell = document.getElementById('actual-total-cell');
     const memoInput = document.getElementById('trip-memo-input');
+    const fmt = (v) => (v == null ? '—' : `¥${v.toLocaleString()}`);
+
+    const recomputeTotals = () => {
+      this.ACTUAL_COST_FIELDS.forEach((f) => {
+        const filled = values.days[f].filter((v) => v != null);
+        values[f] = filled.length ? filled.reduce((a, b) => a + b, 0) : null;
+        const subEl = card.querySelector(`[data-row-subtotal="${f}"]`);
+        if (subEl) subEl.textContent = fmt(values[f]);
+      });
+      [0, 1, 2].forEach((d) => {
+        const filled = this.ACTUAL_COST_FIELDS.map((f) => values.days[f][d]).filter((v) => v != null);
+        const dayTotal = filled.length ? filled.reduce((a, b) => a + b, 0) : null;
+        const dayEl = document.getElementById(`actual-day-total-${d}`);
+        if (dayEl) dayEl.textContent = fmt(dayTotal);
+      });
+      const grand = this.computeActualTotal(values);
+      if (totalCell) totalCell.textContent = fmt(grand);
+    };
 
     const syncRecord = () => {
       if (!meta) return;
@@ -2000,25 +2087,30 @@ const App = {
         departureDate: meta.departureDate,
         luggagePattern: meta.luggagePattern,
         estimates: { ...meta.estimates },
-        actuals: { ...values },
+        actuals: {
+          shinkansen: values.shinkansen,
+          accommodation: values.accommodation,
+          taxi: values.taxi,
+          food: values.food,
+        },
         memo,
         updatedAt: new Date().toISOString().slice(0, 10),
       });
     };
 
-    card.querySelectorAll('.actual-cost-input').forEach((input) => {
+    card.querySelectorAll('.actual-cost-day-input').forEach((input) => {
       input.addEventListener('input', () => {
         const field = input.dataset.field;
+        const dayIdx = Number(input.dataset.day);
+        if (!this.ACTUAL_COST_FIELDS.includes(field) || dayIdx < 0 || dayIdx > 2) return;
         const num = this.parseActualCostInput(input.value);
         input.value = num == null ? '' : num.toLocaleString();
-        values[field] = num;
+        values.days[field][dayIdx] = num;
 
-        const span = card.querySelector(`.actual-cost-print[data-field="${field}"]`);
+        const span = card.querySelector(`.actual-cost-print[data-field="${field}"][data-day="${dayIdx}"]`);
         if (span) span.innerHTML = this.renderActualCostPrintInner(num);
 
-        const total = this.computeActualTotal(values);
-        if (totalCell) totalCell.textContent = total == null ? '—' : `¥${total.toLocaleString()}`;
-
+        recomputeTotals();
         this.saveActualCosts(key, values);
         syncRecord();
       });
@@ -2050,9 +2142,9 @@ const App = {
     '航空券・新幹線チケット等',
   ],
   COST_FIELD_LABELS: {
-    shinkansen: '新幹線・交通費',
+    shinkansen: '往復交通費',
     accommodation: '宿泊代',
-    taxi: 'タクシー代',
+    taxi: '現地移動費',
     food: '飲食代',
   },
 
@@ -2279,12 +2371,7 @@ const App = {
           if (!k.startsWith(this.ACTUAL_COST_PREFIX) || k === this.ACTUAL_COST_META_KEY) return;
           const v = merged.actualCosts[k];
           if (!v || typeof v !== 'object') return;
-          const clean = {
-            shinkansen: typeof v.shinkansen === 'number' ? Math.round(v.shinkansen) : null,
-            accommodation: typeof v.accommodation === 'number' ? Math.round(v.accommodation) : null,
-            taxi: typeof v.taxi === 'number' ? Math.round(v.taxi) : null,
-            food: typeof v.food === 'number' ? Math.round(v.food) : null,
-          };
+          const clean = this.normalizeActualCosts(v);
           localStorage.setItem(k, JSON.stringify(clean));
           metaMap[k] = Number(v.updatedAtMs) || Date.now();
         });
@@ -2370,7 +2457,7 @@ const App = {
     } else if (signedIn && st && st.state === 'offline') {
       label = 'オフライン（端末内に保存）';
     } else if (signedIn) {
-      label = `連携中${st && st.email ? '（' + st.email + '）' : ''}${syncTime ? ' / 最終 ' + syncTime : ''}`;
+      label = `連携中${st && st.email ? '（' + st.email + '）' : ''}`;
     }
 
     ['drive-sync-state', 'history-drive-state'].forEach((id) => {
@@ -2378,11 +2465,25 @@ const App = {
       if (el) el.textContent = label;
     });
 
+    // 右側ボタンの下に出す同期時刻・ステータス（重複表示を1行に統一）
+    let rightMeta = '';
+    if (st && st.state === 'syncing') {
+      rightMeta = '同期中…';
+    } else if (st && st.state === 'synced' && syncTime) {
+      rightMeta = `同期済み ${syncTime}`;
+    } else if (signedIn && st && st.state === 'signed-in' && syncTime) {
+      rightMeta = `最終同期 ${syncTime}`;
+    } else if (st && st.message) {
+      rightMeta = st.message;
+    } else if (signedIn && syncTime) {
+      rightMeta = `最終同期 ${syncTime}`;
+    }
+
     ['drive-sync-message', 'history-drive-message'].forEach((id) => {
       const el = document.getElementById(id);
       if (!el) return;
-      if (st && st.message) {
-        el.textContent = st.message;
+      if (rightMeta) {
+        el.textContent = rightMeta;
         el.hidden = false;
       } else {
         el.textContent = '';
@@ -2432,6 +2533,7 @@ const App = {
   },
 
   applySlotImageDataUrl(index, dataUrl) {
+    const slotBox = document.getElementById(`slot-container-${index}`);
     const preview = document.getElementById(`preview-${index}`);
     const content = document.getElementById(`slot-content-${index}`);
     const deleteBtn = document.getElementById(`delete-${index}`);
@@ -2440,7 +2542,225 @@ const App = {
     preview.style.display = 'block';
     content.style.display = 'none';
     deleteBtn.style.display = 'block';
+    if (slotBox) slotBox.classList.add('has-image');
     this.updatePrintScreenshotsLayout();
+  },
+
+  // ============================================================
+  // Yahoo!乗換スクショからの時刻自動読み取り（ブラウザ内 Tesseract.js）
+  // サーバー送信なし。読み取れないときは推測値を入れず手入力を促す。
+  // ============================================================
+  OCR_CDN_URL: 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
+  _ocrScriptPromise: null,
+  _ocrWorkerPromise: null,
+
+  setOcrTimeStatus(index, text, kind, subText = '') {
+    const id = index === 1 ? 'ocr-status-arrival' : (index === 3 ? 'ocr-status-departure' : '');
+    if (!id) return;
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.className = 'ocr-time-status' + (kind ? ` is-${kind}` : '');
+    if (!text) {
+      el.innerHTML = '';
+      el.hidden = true;
+      return;
+    }
+    el.innerHTML = `<span class="ocr-time-main">${this.escapeHtml(text)}</span>`
+      + (subText ? `<span class="ocr-time-sub">${this.escapeHtml(subText)}</span>` : '');
+    el.hidden = false;
+  },
+
+  loadTesseractScript() {
+    if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') {
+      return Promise.resolve();
+    }
+    if (this._ocrScriptPromise) return this._ocrScriptPromise;
+    const src = window.__KOHARU_OCR_CDN__ || this.OCR_CDN_URL;
+    this._ocrScriptPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = true;
+      s.onload = () => resolve();
+      s.onerror = () => {
+        this._ocrScriptPromise = null;
+        reject(new Error('ocr-script-load-failed'));
+      };
+      document.head.appendChild(s);
+    });
+    return this._ocrScriptPromise;
+  },
+
+  async getOcrWorker() {
+    if (this._ocrWorkerPromise) return this._ocrWorkerPromise;
+    this._ocrWorkerPromise = (async () => {
+      await this.loadTesseractScript();
+      const opts = window.__KOHARU_OCR_WORKER_OPTS__ || {};
+      const worker = await window.Tesseract.createWorker('eng', 1, opts);
+      if (typeof worker.setParameters === 'function') {
+        await worker.setParameters({
+          tessedit_char_whitelist: '0123456789:',
+          preserve_interword_spaces: '1',
+        });
+      }
+      return worker;
+    })().catch((err) => {
+      this._ocrWorkerPromise = null;
+      throw err;
+    });
+    return this._ocrWorkerPromise;
+  },
+
+  preprocessOcrStrip(dataUrl, mode = 'left') {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) { resolve({ dataUrl, height: 1 }); return; }
+
+        let sx = 0, sy = 0, sw = w, sh = h;
+        if (mode === 'left') {
+          sw = Math.max(1, Math.round(w * 0.26));
+        } else if (mode === 'top') {
+          sh = Math.max(1, Math.round(h * 0.28));
+        }
+
+        const targetScale = mode === 'left'
+          ? Math.min(3, Math.max(1, Math.ceil(420 / sw)))
+          : Math.min(2, Math.max(1, Math.ceil(800 / sw)));
+        const cw = Math.max(1, Math.round(sw * targetScale));
+        const ch = Math.max(1, Math.round(sh * targetScale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, cw, ch);
+
+        const imageData = ctx.getImageData(0, 0, cw, ch);
+        const d = imageData.data;
+
+        // 平均輝度でダークモード判定
+        let sum = 0;
+        const step = Math.max(4, Math.floor((d.length / 4) / 2000) * 4);
+        let cnt = 0;
+        for (let i = 0; i < d.length; i += step) {
+          sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          cnt++;
+        }
+        const avgLum = cnt ? sum / cnt : 255;
+        const invert = avgLum < 110;
+
+        for (let i = 0; i < d.length; i += 4) {
+          let r = d[i], g = d[i + 1], b = d[i + 2];
+          // 青・赤の時刻文字もくっきり黒くするため最小チャンネルを重視
+          let lum = Math.min(0.299 * r + 0.587 * g + 0.114 * b, r * 0.5 + g * 0.5, g * 0.6 + b * 0.4);
+          if (invert) lum = 255 - (0.299 * r + 0.587 * g + 0.114 * b);
+          // コントラスト強調（背景を白へ飛ばし文字を濃くする）
+          const stretched = lum > 185 ? 255 : Math.max(0, Math.min(255, (lum - 95) * 2.5));
+          d[i] = d[i + 1] = d[i + 2] = stretched;
+        }
+        ctx.putImageData(imageData, 0, 0);
+        resolve({ dataUrl: canvas.toDataURL('image/png'), height: ch });
+      };
+      img.onerror = () => resolve({ dataUrl, height: 1 });
+      img.src = dataUrl;
+    });
+  },
+
+  extractTimesFromOcrResult(ocrData, imgHeight) {
+    const normalize = (h, m) => {
+      const hh = Number(h);
+      const mm = Number(m);
+      if (!Number.isInteger(hh) || !Number.isInteger(mm)) return null;
+      if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+      return {
+        text: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+        min: hh * 60 + mm,
+      };
+    };
+
+    const items = [];
+    const lines = (ocrData && Array.isArray(ocrData.lines)) ? ocrData.lines : [];
+    lines.forEach((line) => {
+      const txt = String(line.text || '');
+      const y = line.bbox ? (line.bbox.y0 + line.bbox.y1) / 2 : 0;
+      const yRatio = imgHeight > 0 ? y / imgHeight : 0.5;
+      const re = /(?<!\d)([0-2]?\d)\s*:\s*([0-5]\d)(?!\d)/g;
+      let m;
+      while ((m = re.exec(txt)) !== null) {
+        const norm = normalize(m[1], m[2]);
+        if (norm) items.push({ text: norm.text, min: norm.min, yRatio });
+      }
+    });
+
+    if (items.length === 0 && ocrData && ocrData.text) {
+      const re = /(?<!\d)([0-2]?\d)\s*:\s*([0-5]\d)(?!\d)/g;
+      let m;
+      while ((m = re.exec(String(ocrData.text))) !== null) {
+        const norm = normalize(m[1], m[2]);
+        if (norm) items.push({ text: norm.text, min: norm.min, yRatio: 0.5 });
+      }
+    }
+
+    // 上端のOS時計・下端の撮影時刻など、時系列に矛盾する極端な値を除外
+    if (items.length >= 2) {
+      if (items[0].yRatio < 0.06 && items[0].min > items[1].min + 120) {
+        items.shift();
+      }
+    }
+    if (items.length >= 2) {
+      const last = items[items.length - 1];
+      const prev = items[items.length - 2];
+      if (last.yRatio > 0.94 && last.min < prev.min - 120) {
+        items.pop();
+      }
+    }
+    return items;
+  },
+
+  async extractTimeFromYahooScreenshot(dataUrl, slot) {
+    if (!dataUrl || (slot !== 'out' && slot !== 'ret')) return null;
+    const cropped = await this.autoCropBlackMargins(dataUrl);
+    const worker = await this.getOcrWorker();
+
+    for (const mode of ['left', 'top']) {
+      const strip = await this.preprocessOcrStrip(cropped, mode);
+      const res = await worker.recognize(strip.dataUrl);
+      const times = this.extractTimesFromOcrResult(res && res.data, strip.height);
+      if (times.length > 0) {
+        return slot === 'out' ? times[times.length - 1].text : times[0].text;
+      }
+    }
+    return null;
+  },
+
+  async autoFillTimeFromScreenshot(index, dataUrl, onlyIfEmpty = false) {
+    const slot = index === 1 ? 'out' : (index === 3 ? 'ret' : null);
+    if (!slot || !dataUrl) return null;
+    const inputId = slot === 'out' ? 'hakodate-arrival-time' : 'hakodate-departure-time';
+    const inputEl = document.getElementById(inputId);
+    if (!inputEl) return null;
+    if (onlyIfEmpty && inputEl.value.trim()) return null;
+
+    this.setOcrTimeStatus(index, '🔍 時刻を読み取っています…', 'loading');
+    try {
+      const found = await this.extractTimeFromYahooScreenshot(dataUrl, slot);
+      if (found) {
+        inputEl.value = found;
+        inputEl.classList.remove('input-missing');
+        if (this.validateYahooData().ok) this.clearYahooDataError();
+        this.setOcrTimeStatus(index, `✅ 「${found}」を自動入力しました`, 'ok', '（違っていれば手で直せます）');
+        return found;
+      }
+      this.setOcrTimeStatus(index, '※ 自動読取できませんでした', 'warn', '上の画像を見て入力してください');
+      return null;
+    } catch (e) {
+      this.setOcrTimeStatus(index, '※ 自動読取を利用できませんでした', 'warn', '上の画像を見て入力してください');
+      return null;
+    }
   },
 
   async onScreenshotChanged(index, dataUrl) {
@@ -2473,8 +2793,16 @@ const App = {
       return false;
     }
     let count = 0;
-    if (res.out) { this.applySlotImageDataUrl(1, res.out); count++; }
-    if (res.ret) { this.applySlotImageDataUrl(3, res.ret); count++; }
+    if (res.out) {
+      this.applySlotImageDataUrl(1, res.out);
+      this.autoFillTimeFromScreenshot(1, res.out, true);
+      count++;
+    }
+    if (res.ret) {
+      this.applySlotImageDataUrl(3, res.ret);
+      this.autoFillTimeFromScreenshot(3, res.ret, true);
+      count++;
+    }
     if (count > 0) {
       this.setYahooDriveStatus(`☁️ Googleドライブから${count}枚のスクショを読み込みました`);
       return true;
@@ -3344,8 +3672,8 @@ const App = {
           <h3 style="margin-top:0; border-bottom:2px solid #eee; padding-bottom:10px; color:var(--color-primary);">🎫 新幹線チケット（きっぷ）の購入</h3>
           <p style="font-size:0.95rem; color:#666; margin-bottom:15px;">※印刷には表示されません</p>
           <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-            <a href="https://www.eki-net.com/personal/top/index" target="_blank" class="btn btn-primary" style="text-decoration: none; padding: 10px 20px; font-weight: bold;">えきねっと（JR東日本・北海道）で購入する</a>
-            <a href="https://smart-ex.jp/" target="_blank" class="btn btn-primary" style="text-decoration: none; padding: 10px 20px; font-weight: bold; background-color: #f39c12; border-color: #e67e22;">スマートEX（東海道・山陽）で購入する</a>
+            <a href="https://www.eki-net.com/personal/top/index" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration: none; padding: 10px 20px; font-weight: bold;">えきねっと（JR東日本・北海道）で購入する</a>
+            <a href="https://smart-ex.jp/" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration: none; padding: 10px 20px; font-weight: bold; background-color: #f39c12; border-color: #e67e22;">スマートEX（東海道・山陽）で購入する</a>
           </div>
           ${this.buildTicketGuideButtons(outboundRoute, returnRoute)}
         </div>
@@ -3369,29 +3697,30 @@ const App = {
     const costHtml = `
       <div class="cost-summary-card" style="background:white; padding: 20px; border-radius:12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); margin-bottom: 30px;">
         <h3 style="margin-top:0; border-bottom:2px solid #eee; padding-bottom:10px; color:#27ae60;">💰 2名様 旅行代金（概算）</h3>
-        <table style="width: 100%; border-collapse: collapse; font-size: 1.1rem;">
-          ${this.renderCostRowPair('🚅 新幹線・交通費 (東京方面目安)' + this.renderReliabilityBadge(reliability(RELIABILITY.ESTIMATED, { note: '東京-函館間を想定した固定値です。出発地・目的地による差は反映していません' })),
-            costs.shinkansen, 'shinkansen', actualCosts.shinkansen,
-            'border-bottom: 1px dashed #eee;', 'border-bottom: 1px dashed #ccc;')}
-          ${this.renderCostRowPair(`🏨 宿泊代 (${hotel.name} / 2泊)` + this.renderReliabilityBadge(reliability(RELIABILITY.RESEARCHED, { note: '宿泊プランの公表料金に基づく目安です。時期により変動します' })),
-            costs.accommodation, 'accommodation', actualCosts.accommodation,
-            'border-bottom: 1px dashed #eee;', 'border-bottom: 1px dashed #ccc;')}
-          ${this.renderCostRowPair('🚕 現地タクシー代 (2泊3日分)' + this.renderReliabilityBadge(reliability(RELIABILITY.ESTIMATED, { note: '所要分から距離を逆算し、公示運賃を当てはめた概算です' })),
-            costs.taxi, 'taxi', actualCosts.taxi,
-            'border-bottom: 1px dashed #eee;', 'border-bottom: 1px dashed #ccc;')}
-          ${this.renderCostRowPair('🍽️ 飲食代 (昼食・夕食目安)' + this.renderReliabilityBadge(reliability(RELIABILITY.ESTIMATED, { note: '各店の予算帯から求めた概算です' })),
-            costs.food, 'food', actualCosts.food,
-            'border-bottom: 1px dashed #eee;', 'border-bottom: 2px solid #333;')}
-          <tr style="font-weight: bold; font-size: 1.3rem; color: #d35400;">
-             <td style="padding: 15px 0;">合計</td>
-             <td style="text-align: right; padding: 15px 0;">¥${costs.total.toLocaleString()}</td>
+        <table class="estimate-cost-table" style="width: 100%; border-collapse: collapse; font-size: 1.05rem;">
+          <tr style="border-bottom: 1px dashed #eee;">
+            <td style="padding: 9px 0;">🚅 往復交通費 (東京方面目安)${this.renderReliabilityBadge(reliability(RELIABILITY.ESTIMATED, { note: '東京-函館間を想定した固定値です。出発地・目的地による差は反映していません' }))}</td>
+            <td style="text-align: right; padding: 9px 0; white-space: nowrap;">¥${costs.shinkansen.toLocaleString()}</td>
           </tr>
-          <tr class="actual-total-row" style="font-weight: bold; font-size: 1.15rem; color: #1b7a3d;">
-             <td style="padding: 10px 0;">実際の合計</td>
-             <td id="actual-total-cell" style="text-align: right; padding: 10px 0;">${actualTotal == null ? '—' : `¥${actualTotal.toLocaleString()}`}</td>
+          <tr style="border-bottom: 1px dashed #eee;">
+            <td style="padding: 9px 0;">🏨 宿泊代 (${hotel.name} / 2泊)${this.renderReliabilityBadge(reliability(RELIABILITY.RESEARCHED, { note: '宿泊プランの公表料金に基づく目安です。時期により変動します' }))}</td>
+            <td style="text-align: right; padding: 9px 0; white-space: nowrap;">¥${costs.accommodation.toLocaleString()}</td>
+          </tr>
+          <tr style="border-bottom: 1px dashed #eee;">
+            <td style="padding: 9px 0;">🚌 現地移動費 (2泊3日・タクシー目安)${this.renderReliabilityBadge(reliability(RELIABILITY.ESTIMATED, { note: '所要分から距離を逆算し、公示運賃を当てはめた概算です' }))}</td>
+            <td style="text-align: right; padding: 9px 0; white-space: nowrap;">¥${costs.taxi.toLocaleString()}</td>
+          </tr>
+          <tr style="border-bottom: 2px solid #333;">
+            <td style="padding: 9px 0;">🍽️ 飲食代 (昼食・夕食目安)${this.renderReliabilityBadge(reliability(RELIABILITY.ESTIMATED, { note: '各店の予算帯から求めた概算です' }))}</td>
+            <td style="text-align: right; padding: 9px 0; white-space: nowrap;">¥${costs.food.toLocaleString()}</td>
+          </tr>
+          <tr style="font-weight: bold; font-size: 1.25rem; color: #d35400;">
+            <td style="padding: 12px 0;">概算合計</td>
+            <td style="text-align: right; padding: 12px 0; white-space: nowrap;">¥${costs.total.toLocaleString()}</td>
           </tr>
         </table>
-        <p style="font-size: 0.85em; color: #666; margin-top: 10px;">※新幹線・交通費は東京-函館間を想定した概算値（固定¥60,000）です。飛行機利用エリア（稚内・知床・根室等）では実際の航空券代を反映していないため、実際の運賃は別途ご確認ください。タクシー代と飲食代はスケジュールに基づく概算です。日程はタクシー利用で組んでおり、シャトルバス・市電の情報は参考表示のため合計に含めていません。「実際の金額」はご自身の記録です。未入力の項目は実際の合計に含めません。</p>
+        ${this.renderActualCostMatrix(actualCosts)}
+        <p style="font-size: 0.85em; color: #666; margin-top: 10px;">※新幹線・交通費は東京-函館間を想定した概算値（固定¥60,000）です。飛行機利用エリア（稚内・知床・根室等）では実際の航空券代を反映していないため、実際の運賃は別途ご確認ください。タクシー代と飲食代はスケジュールに基づく概算です。日程はタクシー利用で組んでおり、シャトルバス・市電の情報は参考表示のため合計に含めていません。「実際の金額」はご自身の記録です。未入力の項目は合計に含めません。</p>
         <div class="trip-memo-box no-print">
           <label class="trip-memo-label" for="trip-memo-input">📝 今回のふりかえりメモ（次回の旅へ残す）</label>
           <textarea id="trip-memo-input" class="trip-memo-input" rows="2" maxlength="300" placeholder="例：冬はタクシーが少し高かった／駅弁が美味しかった"></textarea>
@@ -3403,9 +3732,25 @@ const App = {
     
     container.innerHTML = `
       <div class="print-page-1" style="margin-bottom: 30px;">
-        <div class="itinerary-header" style="text-align:center; padding: 20px; background:var(--color-bg-sub); border-radius:12px; margin-bottom: 20px;">
-          <h1 style="color:var(--color-primary); font-size: 1.8rem; margin:0;">${dest.name}滞在 特化型しおり</h1>
-          <p style="color:#555; margin-top:5px;">ご宿泊：<strong>${hotel.customUrl ? `<a href="${hotel.customUrl}" target="_blank" rel="noopener" style="color:var(--color-primary);">${hotel.name}</a>` : hotel.name}</strong></p>
+        <div class="itinerary-header">
+          <div class="itinerary-header-main">
+            <h1 class="itinerary-header-title">${dest.name}滞在 特化型しおり</h1>
+            <p class="itinerary-header-hotel">ご宿泊：<strong>${hotel.customUrl ? `<a href="${hotel.customUrl}" target="_blank" rel="noopener" style="color:var(--color-primary);">${hotel.name}</a>` : hotel.name}</strong></p>
+          </div>
+          <button type="button" id="btn-header-qr" class="header-qr-btn no-print" aria-label="スマホ用QRコードを表示" title="スマホ用QRコードを表示" aria-expanded="false" aria-controls="confirmed-qr-panel">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+              <rect x="3" y="3" width="6" height="6"></rect>
+              <rect x="15" y="3" width="6" height="6"></rect>
+              <rect x="3" y="15" width="6" height="6"></rect>
+              <path d="M15 15h2v2h-2zM19 15h2v2h-2zM15 19h2v2h-2zM19 19h2v2h-2zM11 3v4M11 11h4M11 17v4"></path>
+            </svg>
+            <span class="header-qr-label">QR</span>
+          </button>
+        </div>
+        <div id="confirmed-qr-panel" class="dev-link-panel confirmed-qr-panel no-print" hidden>
+          <div class="dev-link-qr" aria-label="スマホ読み込み用QRコード"></div>
+          <p class="dev-link-qr-hint">📷 スマホのカメラで読み取ってください</p>
+          <p class="dev-link-error" role="status" hidden></p>
         </div>
 
         <div class="spots-gourmet-card" style="background:white; padding: 25px; border-radius:12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); margin-bottom: 30px;">
@@ -3418,7 +3763,7 @@ const App = {
         <ul style="margin: 0; padding-left: 20px; line-height: 1.8; font-size: 0.95rem;">
           ${dest.spots.map(s => {
             const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(dest.name + ' ' + s.name)}`;
-            return `<li><a href="${url}" target="_blank" style="color: #2980b9; text-decoration: none; font-weight: bold;">${s.name}</a> <span style="font-size:0.85em; color:#666;">(滞在目安: ${s.duration}分)</span></li>`;
+            return `<li><a href="${url}" target="_blank" rel="noopener noreferrer" style="color: #2980b9; text-decoration: none; font-weight: bold;">${s.name}</a> <span style="font-size:0.85em; color:#666;">(滞在目安: ${s.duration}分)</span></li>`;
           }).join('')}
         </ul>
       </div>
@@ -3431,7 +3776,7 @@ const App = {
             ...(dest.restaurants?.snack || [])
           ].map(r => {
             const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(dest.name + ' ' + r.name)}`;
-            return `<li><a href="${url}" target="_blank" style="color: #e67e22; text-decoration: none; font-weight: bold;">${r.name}</a> <span style="font-size:0.85em; color:#666;">(${r.genre} / ${r.budget}円)</span></li>`;
+            return `<li><a href="${url}" target="_blank" rel="noopener noreferrer" style="color: #e67e22; text-decoration: none; font-weight: bold;">${r.name}</a> <span style="font-size:0.85em; color:#666;">(${r.genre} / ${r.budget}円)</span></li>`;
           }).join('')}
         </ul>
       </div>
@@ -3513,6 +3858,7 @@ const App = {
     this.setMobileDayView(false);
 
     this.updatePrintScreenshotsLayout();
+    this.bindHeaderQrButton();
     this.bindTicketGuideButtons();
     this.renderTicketGuidePrint();
     // innerHTML の再代入で入力イベントは失われるため、都度束ね直す
@@ -3637,8 +3983,24 @@ const App = {
 
     el.innerHTML = `
       <div class="mds-header">
-        <h2>${this.escapeHtml(dest.name)} 当日しおり</h2>
-        <p>${hotel.customUrl ? `<a href="${this.escapeHtml(hotel.customUrl)}" target="_blank" rel="noopener">${this.escapeHtml(hotel.name)}</a>` : this.escapeHtml(hotel.name)}（${this.escapeHtml(hotel.area || '')}）</p>
+        <div class="mds-header-main">
+          <h2>${this.escapeHtml(dest.name)} 当日しおり</h2>
+          <p>${hotel.customUrl ? `<a href="${this.escapeHtml(hotel.customUrl)}" target="_blank" rel="noopener noreferrer">${this.escapeHtml(hotel.name)}</a>` : this.escapeHtml(hotel.name)}（${this.escapeHtml(hotel.area || '')}）</p>
+        </div>
+        <button type="button" id="btn-mds-qr" class="header-qr-btn no-print" aria-label="同行者にQRコードで共有" title="同行者にQRコードで共有" aria-expanded="false" aria-controls="mds-qr-panel">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+            <rect x="3" y="3" width="6" height="6"></rect>
+            <rect x="15" y="3" width="6" height="6"></rect>
+            <rect x="3" y="15" width="6" height="6"></rect>
+            <path d="M15 15h2v2h-2zM19 15h2v2h-2zM15 19h2v2h-2zM19 19h2v2h-2zM11 3v4M11 11h4M11 17v4"></path>
+          </svg>
+          <span class="header-qr-label">QR</span>
+        </button>
+      </div>
+      <div id="mds-qr-panel" class="dev-link-panel confirmed-qr-panel mds-qr-panel no-print" hidden>
+        <div class="dev-link-qr" aria-label="同行者共有用QRコード"></div>
+        <p class="dev-link-qr-hint">📷 同行者のスマホで読み取ってください</p>
+        <p class="dev-link-error" role="status" hidden></p>
       </div>
       <div class="mds-tabs" role="tablist" aria-label="当日しおりの切り替え">
         <button type="button" class="mds-tab-btn is-active" role="tab" aria-selected="true" data-mds-tab="day1"><span>1日目</span><span class="mds-tab-date">${this.escapeHtml(d1Label)}</span></button>
@@ -3674,6 +4036,7 @@ const App = {
     el.querySelectorAll('.mds-tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => this.switchMobileDayTab(btn.dataset.mdsTab));
     });
+    this.bindQrToggle('btn-mds-qr', 'mds-qr-panel');
   },
 
   switchMobileDayTab(tabKey) {
@@ -3689,6 +4052,82 @@ const App = {
     });
   },
 
+  bindQrToggle(btnId, panelId) {
+    const btn = document.getElementById(btnId);
+    const panel = document.getElementById(panelId);
+    if (!btn || !panel) return;
+    const qrBox = panel.querySelector('.dev-link-qr');
+    const errBox = panel.querySelector('.dev-link-error');
+
+    const closePanel = () => {
+      panel.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+    };
+
+    btn.addEventListener('click', () => {
+      if (!panel.hidden) {
+        closePanel();
+        return;
+      }
+      let url;
+      try {
+        url = this.buildShareUrl();
+      } catch (e) {
+        panel.hidden = false;
+        btn.setAttribute('aria-expanded', 'true');
+        if (qrBox) qrBox.innerHTML = '';
+        if (errBox) {
+          errBox.textContent = `QRコードを作れませんでした：${e.message}`;
+          errBox.hidden = false;
+        }
+        return;
+      }
+      panel.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      if (errBox) {
+        errBox.textContent = '';
+        errBox.hidden = true;
+      }
+      if (qrBox) {
+        qrBox.innerHTML = '';
+        if (typeof QRCode !== 'undefined') {
+          try {
+            new QRCode(qrBox, {
+              text: url,
+              width: 220,
+              height: 220,
+              correctLevel: QRCode.CorrectLevel.L,
+            });
+          } catch (err) {
+            if (errBox) {
+              errBox.textContent = 'QRコードの作成に失敗しました。';
+              errBox.hidden = false;
+            }
+          }
+        } else if (errBox) {
+          errBox.textContent = 'QRライブラリが読み込めませんでした。';
+          errBox.hidden = false;
+        }
+      }
+    });
+
+    if (!this._headerQrBeforePrintBound) {
+      this._headerQrBeforePrintBound = true;
+      window.addEventListener('beforeprint', () => {
+        [['btn-header-qr', 'confirmed-qr-panel'], ['btn-mds-qr', 'mds-qr-panel']].forEach(([bId, pId]) => {
+          const p = document.getElementById(pId);
+          const b = document.getElementById(bId);
+          if (p) p.hidden = true;
+          if (b) b.setAttribute('aria-expanded', 'false');
+        });
+      });
+    }
+  },
+
+  bindHeaderQrButton() {
+    this.bindQrToggle('btn-header-qr', 'confirmed-qr-panel');
+  },
+
   setMobileDayView(isOn) {
     const mds = document.getElementById('mobile-day-shiori');
     const full = document.getElementById('confirmed-content');
@@ -3698,8 +4137,8 @@ const App = {
     full.hidden = isOn;
     if (btn) {
       btn.textContent = isOn
-        ? '📄 通常のしおり全体（印刷用）に戻す'
-        : '📱 スマホ当日用しおり（1〜3日目）を見る';
+        ? '📄 しおり全体に戻す'
+        : '📱 当日用しおり（1〜3日目）';
     }
   },
 
@@ -3708,10 +4147,8 @@ const App = {
     if (!mds) return;
     const willOpen = mds.hidden;
     this.setMobileDayView(willOpen);
-    if (willOpen) {
-      this.switchMobileDayTab('day1');
-      mds.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    if (willOpen) this.switchMobileDayTab('day1');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   },
 
   buildStandaloneMobileShioriHtml(data) {
@@ -4314,6 +4751,10 @@ const App = {
     const btn = document.getElementById('btn-print');
     if (!btn) return;
     btn.addEventListener('click', () => {
+      const qrPanel = document.getElementById('confirmed-qr-panel');
+      const qrBtn = document.getElementById('btn-header-qr');
+      if (qrPanel) qrPanel.hidden = true;
+      if (qrBtn) qrBtn.setAttribute('aria-expanded', 'false');
       this.setMobileDayView(false);
       this.applyMobileItineraryOrder(true);
       window.print();
@@ -4384,6 +4825,7 @@ document.addEventListener('DOMContentLoaded', () => App.init());
     const setSlotImage = (index, file) => {
     const reader = new FileReader();
     reader.onload = (e) => {
+      const slotBox = document.getElementById(`slot-container-${index}`);
       const preview = document.getElementById(`preview-${index}`);
       const content = document.getElementById(`slot-content-${index}`);
       const deleteBtn = document.getElementById(`delete-${index}`);
@@ -4392,17 +4834,22 @@ document.addEventListener('DOMContentLoaded', () => App.init());
       preview.style.display = 'block';
       content.style.display = 'none';
       deleteBtn.style.display = 'block';
+      if (slotBox) slotBox.classList.add('has-image');
       
       
       App.updatePrintScreenshotsLayout();
       if (typeof App.onScreenshotChanged === 'function') {
         App.onScreenshotChanged(index, e.target.result);
       }
+      if (typeof App.autoFillTimeFromScreenshot === 'function') {
+        App.autoFillTimeFromScreenshot(index, e.target.result, false);
+      }
     };
     reader.readAsDataURL(file);
   };
 
   const clearSlotImage = (index) => {
+    const slotBox = document.getElementById(`slot-container-${index}`);
     const preview = document.getElementById(`preview-${index}`);
     const content = document.getElementById(`slot-content-${index}`);
     const deleteBtn = document.getElementById(`delete-${index}`);
@@ -4412,8 +4859,12 @@ document.addEventListener('DOMContentLoaded', () => App.init());
     preview.style.display = 'none';
     content.style.display = 'block';
     deleteBtn.style.display = 'none';
+    if (slotBox) slotBox.classList.remove('has-image');
     App.updatePrintScreenshotsLayout();
     input.value = ''; // Reset input
+    if (typeof App.setOcrTimeStatus === 'function') {
+      App.setOcrTimeStatus(index, '', '');
+    }
     if (typeof App.onScreenshotCleared === 'function') {
       App.onScreenshotCleared(index);
     }
