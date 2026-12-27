@@ -4467,7 +4467,135 @@ input.input-missing {
     color: #5b7864;
     text-align: left;
   }
-  #actual-day-total-0 { grid-area: t0; }
-  #actual-day-total-1 { grid-area: t1; }
-  #actual-day-total-2 { grid-area: t2; }
+  .actual-cost-matrix tfoot td.acm-day-total[data-day-total="0"] { grid-area: t0; }
+  .actual-cost-matrix tfoot td.acm-day-total[data-day-total="1"] { grid-area: t1; }
+  .actual-cost-matrix tfoot td.acm-day-total[data-day-total="2"] { grid-area: t2; }
+}
+
+/* 画面全体の長押し選択防止（iOS Safari対策で全要素に指定し、入力欄だけ許可） */
+*, *::before, *::after {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input, textarea, select, [contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* 旅の記録ページ内の今回入力カード・過去記録マトリックス折りたたみ */
+.history-current-card {
+  border: 2px solid #b7d7c2;
+  background: #f9fcfa;
+}
+
+.history-current-meta {
+  margin: 0 0 8px 0;
+  font-size: 0.85rem;
+  color: #4b5563;
+  line-height: 1.45;
+}
+
+.history-current-card .actual-cost-matrix-wrap {
+  margin-top: 8px;
+  padding-top: 10px;
+}
+
+.history-matrix-details {
+  margin-top: 10px;
+  border: 1px solid #d7e5dc;
+  border-radius: 10px;
+  background: #fafcfb;
+  padding: 6px 10px;
+}
+
+.history-matrix-details summary {
+  cursor: pointer;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #1b7a3d;
+  padding: 4px 2px;
+  list-style: none;
+}
+
+.history-matrix-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.history-matrix-details summary::before {
+  content: '▸ ';
+}
+
+.history-matrix-details[open] summary::before {
+  content: '▾ ';
+}
+
+.history-matrix-details .actual-cost-matrix-wrap {
+  margin-top: 8px;
+  padding-top: 8px;
+}
+
+/* Yahoo!乗換スクショ主役カード（スマホ当日しおり：1日目先頭／3日目末尾） */
+.mds-route-card {
+  background: #ffffff;
+  border: 1px solid #d7e2ee;
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 12px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
+}
+
+#mds-panel-day3 .mds-route-card {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.mds-route-card-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #1f5f99;
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.mds-route-card img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+}
+
+.mds-drive-prompt {
+  background: #f3f8fd;
+  border: 1px solid #cfe2f3;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+  text-align: center;
+}
+
+#mds-panel-day3 .mds-drive-prompt {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.mds-drive-prompt p {
+  margin: 0 0 8px 0;
+  font-size: 0.85rem;
+  color: #2f5475;
+  line-height: 1.45;
+}
+
+.route-missing-note {
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 0.85rem;
+  color: #475569;
+  line-height: 1.5;
+  text-align: center;
 }

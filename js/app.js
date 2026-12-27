@@ -28,6 +28,7 @@ const App = {
   },
 
   init() {
+    this.bindNoSelectGuard();
     this.bindEvents();
     this.loadSavedInputs();
     this.updateStationChoiceLabels();
@@ -35,8 +36,30 @@ const App = {
     this.showStep('input');
     this.bindShareLinkButtons();
     this.bindDriveSyncUI();
-    this.initDriveSyncOnLoad();
-    this.restoreFromShareLink().catch((e) => console.error('共有リンクの復元に失敗:', e));
+    this.initDriveAndRestore();
+  },
+
+  async initDriveAndRestore() {
+    try {
+      await this.initDriveSyncOnLoad();
+    } catch (e) {}
+    try {
+      await this.restoreFromShareLink();
+    } catch (e) {
+      console.error('共有リンクの復元に失敗:', e);
+    }
+  },
+
+  bindNoSelectGuard() {
+    if (this._noSelectBound) return;
+    this._noSelectBound = true;
+    document.addEventListener('selectstart', (e) => {
+      const t = e.target;
+      if (!t || !t.tagName) return;
+      const tag = t.tagName.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;
+      e.preventDefault();
+    });
   },
 
   bindEvents() {
@@ -150,8 +173,11 @@ const App = {
     });
     document.getElementById('btn-back-from-history')?.addEventListener('click', () => {
       const target = this.state.historyReturnStep || 'input';
-      if (target === 'confirmed' && this.state.lastChecklistKey) {
-        this.renderChecklistSection(this.state.lastChecklistKey);
+      if (target === 'confirmed') {
+        if (this.state.lastChecklistKey) {
+          this.renderChecklistSection(this.state.lastChecklistKey);
+        }
+        this.refreshConfirmedCostMatrix();
       }
       this.showStep(target);
     });
@@ -406,7 +432,7 @@ const App = {
       if (window.KoharuDriveSync && KoharuDriveSync.isSignedIn()) {
         const tripHash = this.extractTripHash(this.buildActualCostKey(hotel, DESTINATIONS[destKey]));
         try {
-          const imgs = await KoharuDriveSync.loadScreenshots(tripHash, false);
+          const imgs = await KoharuDriveSync.loadScreenshots(tripHash, true);
           if (imgs && imgs.ok && (imgs.out || imgs.ret)) {
             if (imgs.out) this.applySlotImageDataUrl(1, imgs.out);
             if (imgs.ret) this.applySlotImageDataUrl(3, imgs.ret);
@@ -1977,7 +2003,9 @@ const App = {
   },
 
   // 3日分の「実際の金額」2次元マトリックス（項目×1〜3日目＋小計＋日別合計）を描画
-  renderActualCostMatrix(actualValues) {
+  renderActualCostMatrix(actualValues, opts = {}) {
+    const primary = opts.primary !== false;
+    const title = opts.title || '📝 実際の金額（3日分・日別入力）';
     const norm = this.normalizeActualCosts(actualValues);
     const rows = [
       { field: 'shinkansen', label: '🚅 往復交通費' },
@@ -2015,9 +2043,12 @@ const App = {
         </tr>`;
     }).join('');
 
+    const dayId = (d) => (primary ? ` id="actual-day-total-${d}"` : '');
+    const grandId = primary ? ' id="actual-total-cell"' : '';
+
     return `
       <div class="actual-cost-matrix-wrap">
-        <h4 class="acm-title">📝 実際の金額（3日分・日別入力）</h4>
+        ${title ? `<h4 class="acm-title">${this.escapeHtml(title)}</h4>` : ''}
         <table class="actual-cost-matrix">
           <thead>
             <tr>
@@ -2034,10 +2065,10 @@ const App = {
           <tfoot>
             <tr class="acm-total-row">
               <th scope="row" class="acm-total-label">日別合計</th>
-              <td id="actual-day-total-0" class="acm-day-total" data-day-label="1日目">${fmt(dayTotals[0])}</td>
-              <td id="actual-day-total-1" class="acm-day-total" data-day-label="2日目">${fmt(dayTotals[1])}</td>
-              <td id="actual-day-total-2" class="acm-day-total" data-day-label="3日目">${fmt(dayTotals[2])}</td>
-              <td id="actual-total-cell" class="acm-grand-total">${fmt(grandTotal)}</td>
+              <td${dayId(0)} data-day-total="0" class="acm-day-total" data-day-label="1日目">${fmt(dayTotals[0])}</td>
+              <td${dayId(1)} data-day-total="1" class="acm-day-total" data-day-label="2日目">${fmt(dayTotals[1])}</td>
+              <td${dayId(2)} data-day-total="2" class="acm-day-total" data-day-label="3日目">${fmt(dayTotals[2])}</td>
+              <td${grandId} data-grand-total="1" class="acm-grand-total">${fmt(grandTotal)}</td>
             </tr>
           </tfoot>
         </table>
@@ -2045,27 +2076,25 @@ const App = {
     `;
   },
 
-  // costHtml 組み立て後に呼ぶ。3日分マトリックスの入力イベントを束ね、入力のたびに
-  // ①印刷用span ②項目小計 ③日別合計 ④実際の合計 ⑤localStorage ⑥旅の記録DB を更新する
-  bindActualCostInputs(key, meta = null) {
-    const card = document.querySelector('.cost-summary-card');
-    if (!card) return;
+  // 任意のルート要素内の3日分マトリックスとメモ欄へイベントを束ねる共通関数
+  bindActualCostMatrix(rootEl, key, meta = null, opts = {}) {
+    if (!rootEl) return;
     const values = this.loadActualCosts(key);
-    const totalCell = document.getElementById('actual-total-cell');
-    const memoInput = document.getElementById('trip-memo-input');
+    const totalCell = rootEl.querySelector('[data-grand-total="1"]');
+    const memoInput = opts.memoEl || null;
     const fmt = (v) => (v == null ? '—' : `¥${v.toLocaleString()}`);
 
     const recomputeTotals = () => {
       this.ACTUAL_COST_FIELDS.forEach((f) => {
         const filled = values.days[f].filter((v) => v != null);
         values[f] = filled.length ? filled.reduce((a, b) => a + b, 0) : null;
-        const subEl = card.querySelector(`[data-row-subtotal="${f}"]`);
+        const subEl = rootEl.querySelector(`[data-row-subtotal="${f}"]`);
         if (subEl) subEl.textContent = fmt(values[f]);
       });
       [0, 1, 2].forEach((d) => {
         const filled = this.ACTUAL_COST_FIELDS.map((f) => values.days[f][d]).filter((v) => v != null);
         const dayTotal = filled.length ? filled.reduce((a, b) => a + b, 0) : null;
-        const dayEl = document.getElementById(`actual-day-total-${d}`);
+        const dayEl = rootEl.querySelector(`[data-day-total="${d}"]`);
         if (dayEl) dayEl.textContent = fmt(dayTotal);
       });
       const grand = this.computeActualTotal(values);
@@ -2078,6 +2107,7 @@ const App = {
       const hasActual = this.ACTUAL_COST_FIELDS.some((f) => values[f] != null);
       if (!hasActual && !memo) {
         this.deleteTripRecord(key);
+        if (typeof opts.onChange === 'function') opts.onChange(values);
         return;
       }
       this.upsertTripRecord({
@@ -2086,7 +2116,7 @@ const App = {
         hotelName: meta.hotelName,
         departureDate: meta.departureDate,
         luggagePattern: meta.luggagePattern,
-        estimates: { ...meta.estimates },
+        estimates: { ...(meta.estimates || {}) },
         actuals: {
           shinkansen: values.shinkansen,
           accommodation: values.accommodation,
@@ -2096,9 +2126,10 @@ const App = {
         memo,
         updatedAt: new Date().toISOString().slice(0, 10),
       });
+      if (typeof opts.onChange === 'function') opts.onChange(values);
     };
 
-    card.querySelectorAll('.actual-cost-day-input').forEach((input) => {
+    rootEl.querySelectorAll('.actual-cost-day-input').forEach((input) => {
       input.addEventListener('input', () => {
         const field = input.dataset.field;
         const dayIdx = Number(input.dataset.day);
@@ -2107,7 +2138,7 @@ const App = {
         input.value = num == null ? '' : num.toLocaleString();
         values.days[field][dayIdx] = num;
 
-        const span = card.querySelector(`.actual-cost-print[data-field="${field}"][data-day="${dayIdx}"]`);
+        const span = rootEl.querySelector(`.actual-cost-print[data-field="${field}"][data-day="${dayIdx}"]`);
         if (span) span.innerHTML = this.renderActualCostPrintInner(num);
 
         recomputeTotals();
@@ -2116,11 +2147,47 @@ const App = {
       });
     });
 
-    if (memoInput) {
+    if (memoInput && !opts.skipMemoBind) {
       const existing = this.loadTripRecords().find((r) => r.id === key);
       if (existing && existing.memo) memoInput.value = existing.memo;
       memoInput.addEventListener('input', () => syncRecord());
     }
+  },
+
+  bindActualCostInputs(key, meta = null) {
+    const card = document.querySelector('.cost-summary-card');
+    if (!card) return;
+    const memoInput = document.getElementById('trip-memo-input');
+    this.bindActualCostMatrix(card, key, meta, { memoEl: memoInput });
+  },
+
+  refreshConfirmedCostMatrix() {
+    const meta = this.state.currentTripCostMeta;
+    const card = document.querySelector('.cost-summary-card');
+    if (!meta || !card) return;
+    const values = this.loadActualCosts(meta.key);
+    const fmt = (v) => (v == null ? '—' : `¥${v.toLocaleString()}`);
+    this.ACTUAL_COST_FIELDS.forEach((f) => {
+      [0, 1, 2].forEach((d) => {
+        const v = values.days[f][d];
+        const input = card.querySelector(`.actual-cost-day-input[data-field="${f}"][data-day="${d}"]`);
+        if (input) input.value = v == null ? '' : v.toLocaleString();
+        const span = card.querySelector(`.actual-cost-print[data-field="${f}"][data-day="${d}"]`);
+        if (span) span.innerHTML = this.renderActualCostPrintInner(v);
+      });
+      const subEl = card.querySelector(`[data-row-subtotal="${f}"]`);
+      if (subEl) subEl.textContent = fmt(values[f]);
+    });
+    [0, 1, 2].forEach((d) => {
+      const filled = this.ACTUAL_COST_FIELDS.map((f) => values.days[f][d]).filter((v) => v != null);
+      const dayEl = card.querySelector(`[data-day-total="${d}"]`);
+      if (dayEl) dayEl.textContent = fmt(filled.length ? filled.reduce((a, b) => a + b, 0) : null);
+    });
+    const grandEl = card.querySelector('[data-grand-total="1"]');
+    if (grandEl) grandEl.textContent = fmt(this.computeActualTotal(values));
+    const memoInput = document.getElementById('trip-memo-input');
+    const rec = this.loadTripRecords().find((r) => r.id === meta.key);
+    if (memoInput) memoInput.value = (rec && rec.memo) ? rec.memo : '';
   },
 
   // ============================================================
@@ -2416,8 +2483,46 @@ const App = {
       this.applyRemoteDriveSnapshot(res.synced.merged);
       if (this.state.currentStep === 'yahoo-data') {
         await this.loadDriveScreenshotsIntoSlots(true, true);
+      } else if (this.state.currentStep === 'confirmed') {
+        await this.refreshConfirmedScreenshotsFromDrive();
       }
     }
+  },
+
+  async refreshConfirmedScreenshotsFromDrive() {
+    if (!window.KoharuDriveSync || !KoharuDriveSync.isSignedIn() || !this.state.finalShioriData) return false;
+    const tripHash = this.getCurrentTripHash();
+    const res = await KoharuDriveSync.loadScreenshots(tripHash, true);
+    if (!res || !res.ok) return false;
+    let updated = false;
+    if (res.out) {
+      this.applySlotImageDataUrl(1, res.out);
+      this.state.finalShioriData.img1Src = res.out;
+      updated = true;
+    }
+    if (res.ret) {
+      this.applySlotImageDataUrl(3, res.ret);
+      this.state.finalShioriData.img3Src = res.ret;
+      updated = true;
+    }
+
+    // 確定画面の左右ルート画像欄を即時差し替え（目安テキストは出さない）
+    const updatePcCol = (colId, imgId, label, src) => {
+      const col = document.getElementById(colId);
+      if (!col || !src) return;
+      col.innerHTML = `<div id="${imgId}" style="background:#f9f9f9; padding: 10px; border-radius: 8px; border: 1px solid #eee; break-inside: avoid; page-break-inside: avoid;"><h5 style="margin:0 0 10px 0; text-align:center; color:#555;"><span class="ph">🚄 ${label}</span><span class="ph">（実際の検索結果）</span></h5><img src="${src}" style="width: 100%; display: block; border-radius: 4px; border: 1px solid #ddd;"></div>`;
+    };
+    if (res.out) updatePcCol('route-column-outbound', 'route-image-outbound', '行きの乗換経路', res.out);
+    if (res.ret) updatePcCol('route-column-return', 'route-image-return', '帰りの乗換経路', res.ret);
+
+    // 開いている当日しおりタブを保ったまま再描画
+    const mds = document.getElementById('mobile-day-shiori');
+    const activeTabBtn = mds ? mds.querySelector('.mds-tab-btn.is-active') : null;
+    const activeTab = activeTabBtn ? activeTabBtn.dataset.mdsTab : 'day1';
+    this.renderMobileDayShiori(this.state.finalShioriData);
+    this.switchMobileDayTab(activeTab);
+    this.updatePrintScreenshotsLayout();
+    return updated;
   },
 
   async initDriveSyncOnLoad() {
@@ -2959,79 +3064,119 @@ const App = {
     this.showStep('history');
   },
 
+  renderHistorySummaryOnly() {
+    const records = this.loadTripRecords();
+    const summaryEl = document.getElementById('history-summary-area');
+    if (!summaryEl) return;
+    const stats = {};
+    this.ACTUAL_COST_FIELDS.forEach((f) => { stats[f] = { estSum: 0, actSum: 0, count: 0 }; });
+    let totalEstSum = 0;
+    let totalActSum = 0;
+    let totalCount = 0;
+
+    records.forEach((r) => {
+      const est = r.estimates || {};
+      const act = r.actuals || {};
+      let rowEst = 0;
+      let rowAct = 0;
+      let hasAny = false;
+      this.ACTUAL_COST_FIELDS.forEach((f) => {
+        if (act[f] != null && typeof est[f] === 'number') {
+          stats[f].estSum += est[f];
+          stats[f].actSum += act[f];
+          stats[f].count += 1;
+          rowEst += est[f];
+          rowAct += act[f];
+          hasAny = true;
+        }
+      });
+      if (hasAny) {
+        totalEstSum += rowEst;
+        totalActSum += rowAct;
+        totalCount += 1;
+      }
+    });
+
+    if (totalCount === 0) {
+      summaryEl.innerHTML = `
+        <div class="history-card">
+          <h3>📈 概算と実際の傾向</h3>
+          <p class="history-empty">上の3日分マトリックスや、しおり画面で「実際の金額」を入れると、ここに次回予算の目安が出ます。</p>
+        </div>`;
+    } else {
+      const rowsHtml = this.ACTUAL_COST_FIELDS
+        .filter((f) => stats[f].count > 0)
+        .map((f) => {
+          const avgEst = Math.round(stats[f].estSum / stats[f].count);
+          const avgAct = Math.round(stats[f].actSum / stats[f].count);
+          const diffFmt = this.formatDiffText(avgAct - avgEst);
+          return `
+            <div class="history-diff-row">
+              <span class="history-diff-label">${this.escapeHtml(this.COST_FIELD_LABELS[f])}（${stats[f].count}回）</span>
+              <span class="history-diff-nums">¥${avgEst.toLocaleString()} → ¥${avgAct.toLocaleString()}（<span class="${diffFmt.cls}">${diffFmt.text}</span>）</span>
+            </div>`;
+        }).join('');
+
+      const avgTotalEst = Math.round(totalEstSum / totalCount);
+      const avgTotalAct = Math.round(totalActSum / totalCount);
+      const totalFmt = this.formatDiffText(avgTotalAct - avgTotalEst);
+
+      summaryEl.innerHTML = `
+        <div class="history-card">
+          <h3>📈 概算と実際の傾向（${totalCount}回分の平均）</h3>
+          <div class="history-diff-list">
+            ${rowsHtml}
+            <div class="history-diff-row is-total">
+              <span class="history-diff-label">入力項目の平均合計</span>
+              <span class="history-diff-nums">¥${avgTotalEst.toLocaleString()} → ¥${avgTotalAct.toLocaleString()}（<span class="${totalFmt.cls}">${totalFmt.text}</span>）</span>
+            </div>
+          </div>
+        </div>`;
+    }
+  },
+
   renderHistoryPage() {
     const records = this.loadTripRecords();
     const customItems = this.loadCustomChecklist();
 
-    // 1. 全体考察サマリー
-    const summaryEl = document.getElementById('history-summary-area');
-    if (summaryEl) {
-      const stats = {};
-      this.ACTUAL_COST_FIELDS.forEach((f) => { stats[f] = { estSum: 0, actSum: 0, count: 0 }; });
-      let totalEstSum = 0;
-      let totalActSum = 0;
-      let totalCount = 0;
-
-      records.forEach((r) => {
-        const est = r.estimates || {};
-        const act = r.actuals || {};
-        let rowEst = 0;
-        let rowAct = 0;
-        let hasAny = false;
-        this.ACTUAL_COST_FIELDS.forEach((f) => {
-          if (act[f] != null && typeof est[f] === 'number') {
-            stats[f].estSum += est[f];
-            stats[f].actSum += act[f];
-            stats[f].count += 1;
-            rowEst += est[f];
-            rowAct += act[f];
-            hasAny = true;
-          }
-        });
-        if (hasAny) {
-          totalEstSum += rowEst;
-          totalActSum += rowAct;
-          totalCount += 1;
-        }
-      });
-
-      if (totalCount === 0) {
-        summaryEl.innerHTML = `
-          <div class="history-card">
-            <h3>📈 概算と実際の傾向</h3>
-            <p class="history-empty">しおり画面で「実際の金額」や「ふりかえりメモ」を入れると、ここに自動で蓄積されて次回予算の目安が出ます。</p>
-          </div>`;
-      } else {
-        const rowsHtml = this.ACTUAL_COST_FIELDS
-          .filter((f) => stats[f].count > 0)
-          .map((f) => {
-            const avgEst = Math.round(stats[f].estSum / stats[f].count);
-            const avgAct = Math.round(stats[f].actSum / stats[f].count);
-            const diffFmt = this.formatDiffText(avgAct - avgEst);
-            return `
-              <div class="history-diff-row">
-                <span class="history-diff-label">${this.escapeHtml(this.COST_FIELD_LABELS[f])}（${stats[f].count}回）</span>
-                <span class="history-diff-nums">¥${avgEst.toLocaleString()} → ¥${avgAct.toLocaleString()}（<span class="${diffFmt.cls}">${diffFmt.text}</span>）</span>
-              </div>`;
-          }).join('');
-
-        const avgTotalEst = Math.round(totalEstSum / totalCount);
-        const avgTotalAct = Math.round(totalActSum / totalCount);
-        const totalFmt = this.formatDiffText(avgTotalAct - avgTotalEst);
-
-        summaryEl.innerHTML = `
-          <div class="history-card">
-            <h3>📈 概算と実際の傾向（${totalCount}回分の平均）</h3>
-            <div class="history-diff-list">
-              ${rowsHtml}
-              <div class="history-diff-row is-total">
-                <span class="history-diff-label">入力項目の平均合計</span>
-                <span class="history-diff-nums">¥${avgTotalEst.toLocaleString()} → ¥${avgTotalAct.toLocaleString()}（<span class="${totalFmt.cls}">${totalFmt.text}</span>）</span>
-              </div>
+    // 0. 今回の旅の3日分金額入力カード（確定しおり／スマホ当日しおりから開いたとき表示）
+    const currentEl = document.getElementById('history-current-trip-area');
+    const curMeta = this.state.currentTripCostMeta;
+    if (currentEl) {
+      if (curMeta && curMeta.key) {
+        const curCosts = this.loadActualCosts(curMeta.key);
+        const estSum = this.ACTUAL_COST_FIELDS
+          .map((f) => (curMeta.estimates && typeof curMeta.estimates[f] === 'number' ? curMeta.estimates[f] : 0))
+          .reduce((a, b) => a + b, 0);
+        const metaParts = [
+          curMeta.departureDate || '日程未定',
+          `${curMeta.destName || ''}・${curMeta.hotelName || ''}`,
+          estSum > 0 ? `概算 ¥${estSum.toLocaleString()}` : '',
+        ].filter(Boolean);
+        currentEl.innerHTML = `
+          <div class="history-card history-current-card">
+            <h3>💰 今回の旅の金額を入力（3日分）</h3>
+            <p class="history-current-meta">${this.escapeHtml(metaParts.join(' ／ '))}</p>
+            ${this.renderActualCostMatrix(curCosts, { primary: false, title: '' })}
+            <div class="trip-memo-box" style="margin-top:10px;">
+              <label class="trip-memo-label" for="history-current-memo">📝 今回のふりかえりメモ</label>
+              <textarea id="history-current-memo" class="trip-memo-input" rows="2" maxlength="300" placeholder="例：冬はタクシーが少し高かった／駅弁が美味しかった"></textarea>
             </div>
           </div>`;
+        this.bindActualCostMatrix(currentEl, curMeta.key, curMeta, {
+          memoEl: document.getElementById('history-current-memo'),
+          onChange: () => {
+            this.renderHistorySummaryOnly();
+            this.renderPreviousTripSuggestion();
+          },
+        });
+      } else {
+        currentEl.innerHTML = '';
       }
     }
+
+    // 1. 全体考察サマリー
+    this.renderHistorySummaryOnly();
 
     // 2. 持ち物マイリスト管理
     const checklistEl = document.getElementById('history-checklist-area');
@@ -3092,18 +3237,20 @@ const App = {
             r.luggagePattern ? `荷物${r.luggagePattern}` : '',
             r.updatedAt ? `更新 ${r.updatedAt}` : '',
           ].filter(Boolean);
-          const itemRows = this.ACTUAL_COST_FIELDS
-            .filter((f) => act[f] != null)
+          const buildDiffRowsHtml = (estObj, actObj) => this.ACTUAL_COST_FIELDS
+            .filter((f) => actObj && actObj[f] != null)
             .map((f) => {
-              const eVal = typeof est[f] === 'number' ? est[f] : null;
+              const eVal = estObj && typeof estObj[f] === 'number' ? estObj[f] : null;
               const diffHtml = eVal != null
-                ? `（<span class="${this.formatDiffText(act[f] - eVal).cls}">${this.formatDiffText(act[f] - eVal).text}</span>）`
+                ? `（<span class="${this.formatDiffText(actObj[f] - eVal).cls}">${this.formatDiffText(actObj[f] - eVal).text}</span>）`
                 : '';
               return `<div class="history-diff-row">
                 <span class="history-diff-label">${this.escapeHtml(this.COST_FIELD_LABELS[f])}</span>
-                <span class="history-diff-nums">${eVal != null ? `¥${eVal.toLocaleString()} → ` : ''}¥${act[f].toLocaleString()}${diffHtml}</span>
+                <span class="history-diff-nums">${eVal != null ? `¥${eVal.toLocaleString()} → ` : ''}¥${actObj[f].toLocaleString()}${diffHtml}</span>
               </div>`;
             }).join('');
+          const itemRows = buildDiffRowsHtml(est, act);
+          const storedCosts = this.loadActualCosts(r.id);
 
           return `
             <div class="history-record-card" data-record-id="${this.escapeHtml(r.id)}">
@@ -3114,7 +3261,11 @@ const App = {
                 </div>
                 <button type="button" class="history-record-del" data-del-record="${this.escapeHtml(r.id)}">削除</button>
               </div>
-              ${itemRows ? `<div class="history-diff-list">${itemRows}</div>` : ''}
+              <div class="history-diff-list" data-record-diffs="${this.escapeHtml(r.id)}"${itemRows ? '' : ' hidden'}>${itemRows}</div>
+              <details class="history-matrix-details">
+                <summary>💰 3日分の金額を入力・編集</summary>
+                ${this.renderActualCostMatrix(storedCosts, { primary: false, title: '' })}
+              </details>
               <textarea class="trip-memo-input" rows="2" maxlength="300" data-memo-record="${this.escapeHtml(r.id)}" placeholder="ふりかえりメモ（次回の旅へ残す）" style="margin-top:8px;">${this.escapeHtml(r.memo || '')}</textarea>
             </div>`;
         }).join('');
@@ -3124,6 +3275,43 @@ const App = {
             <h3>🗂️ 保存された旅の記録（${records.length}件）</h3>
             ${cardsHtml}
           </div>`;
+
+        records.forEach((r) => {
+          const cardEl = recordsEl.querySelector(`.history-record-card[data-record-id="${CSS.escape ? CSS.escape(r.id) : r.id}"]`);
+          const memoEl = cardEl ? cardEl.querySelector('[data-memo-record]') : null;
+          if (!cardEl) return;
+          this.bindActualCostMatrix(cardEl, r.id, {
+            destName: r.destName || '',
+            hotelName: r.hotelName || '',
+            departureDate: r.departureDate || '',
+            luggagePattern: r.luggagePattern || 'A',
+            estimates: { ...(r.estimates || {}) },
+          }, {
+            memoEl,
+            skipMemoBind: true,
+            onChange: (vals) => {
+              const diffBox = cardEl.querySelector('[data-record-diffs]');
+              if (diffBox) {
+                const html = this.ACTUAL_COST_FIELDS
+                  .filter((f) => vals[f] != null)
+                  .map((f) => {
+                    const eVal = r.estimates && typeof r.estimates[f] === 'number' ? r.estimates[f] : null;
+                    const diffHtml = eVal != null
+                      ? `（<span class="${this.formatDiffText(vals[f] - eVal).cls}">${this.formatDiffText(vals[f] - eVal).text}</span>）`
+                      : '';
+                    return `<div class="history-diff-row">
+                      <span class="history-diff-label">${this.escapeHtml(this.COST_FIELD_LABELS[f])}</span>
+                      <span class="history-diff-nums">${eVal != null ? `¥${eVal.toLocaleString()} → ` : ''}¥${vals[f].toLocaleString()}${diffHtml}</span>
+                    </div>`;
+                  }).join('');
+                diffBox.innerHTML = html;
+                diffBox.hidden = !html;
+              }
+              this.renderHistorySummaryOnly();
+              this.renderPreviousTripSuggestion();
+            },
+          });
+        });
 
         recordsEl.querySelectorAll('[data-del-record]').forEach((btn) => {
           btn.addEventListener('click', () => {
@@ -3310,20 +3498,11 @@ const App = {
     `;
   },
 
-  // ヤフー乗換案内の実画像が貼られている場合、アプリ生成の概算タイムラインは
-  // 同じ内容を重複して縦に並べることになるため、折りたたみ表示にする。
-  // 画像が無い場合はこのカードが唯一の行程情報なので、常に開いたまま表示する
+  // PC・印刷版ではアプリ生成の「目安の交通ルート（模擬ダイヤ）」は出さない。
+  // 実際の Yahoo!乗換案内のスクショ画像のみを主役として表示し、未添付時は簡潔な案内だけ出す。
   renderRouteFallback(route, heading, hasImage) {
-    const cardHtml = this.renderRouteTimeline(route, heading);
-    if (!cardHtml) return '';
-    if (!hasImage) return cardHtml;
-    // summary は「アプリ」の途中で改行されやすいので、文節ごとに区切る
-    return `
-      <details class="route-fallback">
-        <summary><span class="ph">${heading}</span><span class="ph">（アプリ概算・</span><span class="ph">タップで表示）</span></summary>
-        ${cardHtml}
-      </details>
-    `;
+    if (hasImage) return '';
+    return `<div class="route-missing-note no-print">📷 Yahoo!乗換案内のスクショを添付すると、ここに実際の乗換経路が表示されます。</div>`;
   },
 
   renderTimeline(events) {
@@ -3526,7 +3705,7 @@ const App = {
     day1Events.push({ time: '', title: '自宅・出発地を出発', type: 'transport', icon: '🏠' });
     day1Events.push({
       type: 'transfer',
-      title: img1Src ? '行きのルート（右の乗換経路の画像を参照）' : '行きのルート（右の「行きの交通ルート」を参照）',
+      title: img1Src ? '行きの乗換経路（Yahoo!乗換案内スクショを参照）' : '行きの移動（乗換スクショ未添付）',
       icon: '🚄', duration: null,
       reliability: outboundRoute && outboundRoute.reliabilityLevel
         ? reliability(outboundRoute.reliabilityLevel, { note: '区間ごとの確からしさは右の交通ルートをご覧ください' })
@@ -3643,7 +3822,7 @@ const App = {
     
     day3Events.push({
       type: 'transfer',
-      title: img3Src ? '帰りのルート（右の乗換経路の画像を参照）' : '帰りのルート（右の「帰りの交通ルート」を参照）',
+      title: img3Src ? '帰りの乗換経路（Yahoo!乗換案内スクショを参照）' : '帰りの移動（乗換スクショ未添付）',
       icon: '🚄', duration: null,
       reliability: returnRoute && returnRoute.reliabilityLevel
         ? reliability(returnRoute.reliabilityLevel, { note: '区間ごとの確からしさは右の交通ルートをご覧ください' })
@@ -3868,13 +4047,21 @@ const App = {
       if (img1Src) KoharuDriveSync.saveScreenshot('out', img1Src, currentTripHash).catch(() => {});
       if (img3Src) KoharuDriveSync.saveScreenshot('ret', img3Src, currentTripHash).catch(() => {});
     }
-    this.bindActualCostInputs(actualCostKey, {
+    const tripCostMeta = {
+      key: actualCostKey,
       destName: dest.name,
       hotelName: hotel.name,
       departureDate: inputs.departureDate || '',
       luggagePattern: inputs.luggagePattern || 'A',
-      estimates: costs,
-    });
+      estimates: {
+        shinkansen: costs.shinkansen,
+        accommodation: costs.accommodation,
+        taxi: costs.taxi,
+        food: costs.food,
+      },
+    };
+    this.state.currentTripCostMeta = tripCostMeta;
+    this.bindActualCostInputs(actualCostKey, tripCostMeta);
     // 組み立て直後は常に2カラム構造なので、モバイル幅なら並べ替える
     this.applyMobileItineraryOrder();
     this.showStep('confirmed');
@@ -3981,6 +4168,17 @@ const App = {
     const d2Label = this.formatDayDateLabel(departureDate, 1);
     const d3Label = this.formatDayDateLabel(departureDate, 2);
 
+    const signedIn = window.KoharuDriveSync && KoharuDriveSync.isSignedIn();
+    const buildMdsRouteBlock = (src, label, alt) => {
+      if (src) {
+        return `<div class="mds-route-card"><div class="mds-route-card-title">🚄 ${this.escapeHtml(label)}（Yahoo!乗換案内）</div><img src="${src}" alt="${this.escapeHtml(alt)}"></div>`;
+      }
+      if (!signedIn && window.KoharuDriveSync && KoharuDriveSync.isConfigured()) {
+        return `<div class="mds-drive-prompt"><p>☁️ Googleドライブと連携すると、${this.escapeHtml(label)}のスクショを表示できます。</p><button type="button" class="btn-drive btn-drive-primary btn-mds-drive-connect">Googleドライブと連携する</button></div>`;
+      }
+      return '';
+    };
+
     el.innerHTML = `
       <div class="mds-header">
         <div class="mds-header-main">
@@ -4009,7 +4207,7 @@ const App = {
         <button type="button" class="mds-tab-btn" role="tab" aria-selected="false" data-mds-tab="places"><span>お店・他</span><span class="mds-tab-date">一覧</span></button>
       </div>
       <div id="mds-panel-day1" class="mds-panel is-active" role="tabpanel">
-        ${img1Src ? `<details class="mds-route-details"><summary>📷 行きの乗換ルート画像を見る</summary><img src="${img1Src}" alt="行きの乗換ルート"></details>` : ''}
+        ${buildMdsRouteBlock(img1Src, '行きの乗換経路', '行きの乗換ルート')}
         <div class="mds-day-card">
           <h3 class="mds-day-title">1日目：${this.escapeHtml(dest.name)}へ到着</h3>
           ${this.buildShioriTimelineHtml(day1Events)}
@@ -4026,7 +4224,7 @@ const App = {
           <h3 class="mds-day-title">3日目：${this.escapeHtml(dest.name)}を出発</h3>
           ${this.buildShioriTimelineHtml(day3Events)}
         </div>
-        ${img3Src ? `<details class="mds-route-details"><summary>📷 帰りの乗換ルート画像を見る</summary><img src="${img3Src}" alt="帰りの乗換ルート"></details>` : ''}
+        ${buildMdsRouteBlock(img3Src, '帰りの乗換経路', '帰りの乗換ルート')}
       </div>
       <div id="mds-panel-places" class="mds-panel" role="tabpanel">
         ${this.buildDayPlacesHtml(dest)}
@@ -4035,6 +4233,9 @@ const App = {
 
     el.querySelectorAll('.mds-tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => this.switchMobileDayTab(btn.dataset.mdsTab));
+    });
+    el.querySelectorAll('.btn-mds-drive-connect').forEach((btn) => {
+      btn.addEventListener('click', () => this.connectGoogleDrive());
     });
     this.bindQrToggle('btn-mds-qr', 'mds-qr-panel');
   },
@@ -4221,12 +4422,13 @@ const App = {
       margin: 0 0 10px 0; padding-bottom: 6px; font-size: 1.02rem;
       color: #1b5fa8; border-bottom: 1px solid #e4ecf3;
     }
-    .mds-route-details {
-      margin-bottom: 12px; padding: 8px 10px;
-      border: 1px solid #dce6ee; border-radius: 8px; background: #fff;
+    .mds-route-card {
+      background: #fff; border: 1px solid #d7e2ee; border-radius: 12px;
+      padding: 10px; margin-bottom: 12px; box-shadow: 0 2px 6px rgba(0,0,0,0.04);
     }
-    .mds-route-details summary { cursor: pointer; font-size: 0.88rem; font-weight: 700; color: #1b5fa8; }
-    .mds-route-details img { display: block; width: 100%; margin-top: 8px; border-radius: 6px; border: 1px solid #ddd; }
+    #mds-panel-day3 .mds-route-card { margin-top: 12px; margin-bottom: 0; }
+    .mds-route-card-title { font-size: 0.9rem; font-weight: 700; color: #1f5f99; text-align: center; margin-bottom: 8px; }
+    .mds-route-card img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid #e2e8f0; }
     .timeline { position: relative; padding-left: 58px; }
     .timeline::before {
       content: ''; position: absolute; left: 51px; top: 0; bottom: 0;
@@ -4293,7 +4495,7 @@ const App = {
       <button type="button" class="mds-tab-btn" role="tab" aria-selected="false" data-mds-tab="places"><span>お店・他</span><span class="mds-tab-date">一覧</span></button>
     </div>
     <section id="mds-panel-day1" class="mds-panel is-active" role="tabpanel">
-      ${img1Src ? `<details class="mds-route-details"><summary>📷 行きの乗換ルート画像を見る</summary><img src="${img1Src}" alt="行きの乗換ルート"></details>` : ''}
+      ${img1Src ? `<div class="mds-route-card"><div class="mds-route-card-title">🚄 行きの乗換経路（Yahoo!乗換案内）</div><img src="${img1Src}" alt="行きの乗換ルート"></div>` : ''}
       <div class="mds-day-card">
         <h3 class="mds-day-title">1日目：${this.escapeHtml(dest.name)}へ到着</h3>
         ${this.buildShioriTimelineHtml(day1Events)}
@@ -4310,7 +4512,7 @@ const App = {
         <h3 class="mds-day-title">3日目：${this.escapeHtml(dest.name)}を出発</h3>
         ${this.buildShioriTimelineHtml(day3Events)}
       </div>
-      ${img3Src ? `<details class="mds-route-details"><summary>📷 帰りの乗換ルート画像を見る</summary><img src="${img3Src}" alt="帰りの乗換ルート"></details>` : ''}
+      ${img3Src ? `<div class="mds-route-card"><div class="mds-route-card-title">🚄 帰りの乗換経路（Yahoo!乗換案内）</div><img src="${img3Src}" alt="帰りの乗換ルート"></div>` : ''}
     </section>
     <section id="mds-panel-places" class="mds-panel" role="tabpanel">
       ${this.buildDayPlacesHtml(dest)}
