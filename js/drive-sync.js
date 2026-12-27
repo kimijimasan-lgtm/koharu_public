@@ -18,7 +18,9 @@
   const SESSION_KEY = 'koharu_drive_session';
   const PROFILE_FILE = 'koharu_profile.json';
   const DRAFT_PREFIX = 'koharu_img_draft_';
+  const DEST_IMG_PREFIX = 'koharu_img_dest_';
   const TRIP_IMG_PREFIX = 'koharu_img_';
+  let _imgOpQueue = Promise.resolve();
   const FORMAT_VERSION = 1;
   const MAX_RECORDS = 30;
   const MAX_DELETED = 50;
@@ -542,6 +544,16 @@
     return String(tripHash || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
   }
 
+  function sanitizeDestKey(destKey) {
+    return String(destKey || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  }
+
+  function enqueueImgOp(fn) {
+    const next = _imgOpQueue.then(fn, fn);
+    _imgOpQueue = next.catch(() => {});
+    return next;
+  }
+
   function formatSyncTime(iso) {
     if (!iso) return '';
     const d = new Date(iso);
@@ -718,41 +730,52 @@
     }
   }
 
-  async function saveScreenshot(slot, dataUrl, tripHash) {
-    if (slot !== 'out' && slot !== 'ret') return { ok: false, reason: 'invalid-slot' };
-    if (!loadSession() || !isConfigured()) return { ok: false, reason: 'signed-out' };
-    try {
-      await ensureToken(false);
-      const compressed = await compressScreenshot(dataUrl, 1280, 0.82);
-      if (!compressed) return { ok: false, reason: 'compress-failed' };
-      const rest = getRest();
-      const fileMap = await findFileMap(rest);
-      await upsertImageFile(rest, fileMap, DRAFT_PREFIX + slot + '.jpg', compressed);
-      const cleanHash = sanitizeHash(tripHash);
-      if (cleanHash) {
-        await upsertImageFile(rest, fileMap, TRIP_IMG_PREFIX + cleanHash + '_' + slot + '.jpg', compressed);
+  function saveScreenshot(slot, dataUrl, tripHash, destKey) {
+    if (slot !== 'out' && slot !== 'ret') return Promise.resolve({ ok: false, reason: 'invalid-slot' });
+    if (!loadSession() || !isConfigured()) return Promise.resolve({ ok: false, reason: 'signed-out' });
+    return enqueueImgOp(async () => {
+      try {
+        await ensureToken(false);
+        const compressed = await compressScreenshot(dataUrl, 1280, 0.82);
+        if (!compressed) return { ok: false, reason: 'compress-failed' };
+        const rest = getRest();
+        const fileMap = await findFileMap(rest);
+        const cleanHash = sanitizeHash(tripHash);
+        const cleanDest = sanitizeDestKey(destKey);
+        if (cleanHash) {
+          await upsertImageFile(rest, fileMap, TRIP_IMG_PREFIX + cleanHash + '_' + slot + '.jpg', compressed);
+        }
+        if (cleanDest) {
+          await upsertImageFile(rest, fileMap, DEST_IMG_PREFIX + cleanDest + '_' + slot + '.jpg', compressed);
+        } else {
+          await upsertImageFile(rest, fileMap, DRAFT_PREFIX + slot + '.jpg', compressed);
+        }
+        return { ok: true, dataUrl: compressed };
+      } catch (err) {
+        if (isAuthError(err)) {
+          emitStatus({ state: 'reauth', message: 'ログインの有効期限が切れました。「再連携」を押してください。' });
+        }
+        return { ok: false, reason: String((err && err.message) || 'upload-failed') };
       }
-      return { ok: true, dataUrl: compressed };
-    } catch (err) {
-      if (isAuthError(err)) {
-        emitStatus({ state: 'reauth', message: 'ログインの有効期限が切れました。「再連携」を押してください。' });
-      }
-      return { ok: false, reason: String((err && err.message) || 'upload-failed') };
-    }
+    });
   }
 
-  async function loadScreenshots(tripHash, fallbackToDraft = true) {
+  async function loadScreenshots(tripHash, fallbackToDraft = false, destKey = '') {
     if (!loadSession() || !isConfigured()) return { ok: false, out: null, ret: null };
     try {
       await ensureToken(false);
       const rest = getRest();
       const fileMap = await findFileMap(rest);
       const cleanHash = sanitizeHash(tripHash);
+      const cleanDest = sanitizeDestKey(destKey);
       const result = { ok: true, out: null, ret: null };
 
       for (const slot of ['out', 'ret']) {
         let entry = cleanHash ? fileMap[TRIP_IMG_PREFIX + cleanHash + '_' + slot + '.jpg'] : null;
-        if (!entry && fallbackToDraft) {
+        if (!entry && cleanDest) {
+          entry = fileMap[DEST_IMG_PREFIX + cleanDest + '_' + slot + '.jpg'];
+        }
+        if (!entry && fallbackToDraft && !cleanDest) {
           entry = fileMap[DRAFT_PREFIX + slot + '.jpg'];
         }
         if (entry && entry.id) {
@@ -768,22 +791,29 @@
     }
   }
 
-  async function deleteScreenshot(slot, tripHash) {
-    if (slot !== 'out' && slot !== 'ret') return { ok: false };
-    if (!loadSession() || !isConfigured()) return { ok: false };
-    try {
-      await ensureToken(false);
-      const rest = getRest();
-      const fileMap = await findFileMap(rest);
-      await removeFileByName(rest, fileMap, DRAFT_PREFIX + slot + '.jpg');
-      const cleanHash = sanitizeHash(tripHash);
-      if (cleanHash) {
-        await removeFileByName(rest, fileMap, TRIP_IMG_PREFIX + cleanHash + '_' + slot + '.jpg');
+  function deleteScreenshot(slot, tripHash, destKey) {
+    if (slot !== 'out' && slot !== 'ret') return Promise.resolve({ ok: false });
+    if (!loadSession() || !isConfigured()) return Promise.resolve({ ok: false });
+    return enqueueImgOp(async () => {
+      try {
+        await ensureToken(false);
+        const rest = getRest();
+        const fileMap = await findFileMap(rest);
+        const cleanHash = sanitizeHash(tripHash);
+        const cleanDest = sanitizeDestKey(destKey);
+        if (cleanHash) {
+          await removeFileByName(rest, fileMap, TRIP_IMG_PREFIX + cleanHash + '_' + slot + '.jpg');
+        }
+        if (cleanDest) {
+          await removeFileByName(rest, fileMap, DEST_IMG_PREFIX + cleanDest + '_' + slot + '.jpg');
+        } else {
+          await removeFileByName(rest, fileMap, DRAFT_PREFIX + slot + '.jpg');
+        }
+        return { ok: true };
+      } catch (err) {
+        return { ok: false };
       }
-      return { ok: true };
-    } catch (err) {
-      return { ok: false };
-    }
+    });
   }
 
   root.KoharuDriveSync = {
