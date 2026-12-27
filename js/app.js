@@ -25,6 +25,12 @@ const App = {
     customTimes: {}, // e.g. { day1Start: "08:58", day1End: "14:21" }
     // findScheduleOptions() の結果キャッシュ。送信ボタンの活性判定に使う
     scheduleOptions: { outbound: null, inbound: null },
+    // スマホ当日しおりの戻り導線状態
+    openedInMobileDayMode: false,
+    isMobileDayView: false,
+    returnToMobileDay: false,
+    historyReturnStep: 'input',
+    historyReturnMobileDay: false,
   },
 
   init() {
@@ -133,8 +139,33 @@ const App = {
 
     document.getElementById('btn-back-hotels').addEventListener('click', () => this.showStep('input'));
     document.getElementById('btn-back-yahoo').addEventListener('click', () => this.showStep('hotels'));
-    document.getElementById('btn-back-to-yahoo-from-confirmed').addEventListener('click', () => this.showStep('yahoo-data'));
+    document.getElementById('btn-back-to-yahoo-from-confirmed').addEventListener('click', () => {
+      if (this.state.isMobileDayView) {
+        this.state.returnToMobileDay = true;
+        this.pushMobileSubHistory();
+      }
+      this.showStep('yahoo-data');
+    });
     document.getElementById('btn-generate-final').addEventListener('click', () => this.generateFinalItinerary());
+    document.getElementById('btn-return-mobile-shiori')?.addEventListener('click', () => this.returnToMobileDayShiori());
+    document.getElementById('btn-mds-open-history')?.addEventListener('click', () => this.openHistoryPage('confirmed'));
+    document.getElementById('btn-mds-top')?.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    document.getElementById('btn-home-fab')?.addEventListener('click', () => {
+      window.location.href = window.location.pathname;
+    });
+    if (!this._mobilePopstateBound) {
+      this._mobilePopstateBound = true;
+      window.addEventListener('popstate', () => {
+        if ((this.state.openedInMobileDayMode || this.state.returnToMobileDay)
+          && this.state.finalShioriData
+          && !(this.state.currentStep === 'confirmed' && this.state.isMobileDayView)) {
+          this._inMobileSubHistory = false;
+          this.returnToMobileDayShiori(true);
+        }
+      });
+    }
 
     // 時刻を入力し直したら、未入力エラーの表示と赤枠・OCRステータスをその場で解除する
     ['hakodate-arrival-time', 'hakodate-departure-time'].forEach((id) => {
@@ -156,6 +187,13 @@ const App = {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
     document.getElementById('btn-new-trip').addEventListener('click', () => {
+      if (this.state.openedInMobileDayMode || this.state.isMobileDayView) {
+        if (!window.confirm('今の当日しおりを閉じて、新しい旅の入力画面へ移動しますか？')) return;
+      }
+      this.state.openedInMobileDayMode = false;
+      this.state.returnToMobileDay = false;
+      this.state.isMobileDayView = false;
+      this._inMobileSubHistory = false;
       this.resetState();
       this.showStep('input');
     });
@@ -171,15 +209,11 @@ const App = {
     document.getElementById('btn-open-history-from-confirmed')?.addEventListener('click', () => {
       this.openHistoryPage('confirmed');
     });
+    document.getElementById('btn-back-from-history-top')?.addEventListener('click', () => {
+      this.returnFromHistory();
+    });
     document.getElementById('btn-back-from-history')?.addEventListener('click', () => {
-      const target = this.state.historyReturnStep || 'input';
-      if (target === 'confirmed') {
-        if (this.state.lastChecklistKey) {
-          this.renderChecklistSection(this.state.lastChecklistKey);
-        }
-        this.refreshConfirmedCostMatrix();
-      }
-      this.showStep(target);
+      this.returnFromHistory();
     });
 
     document.getElementById('destination').addEventListener('change', () => {
@@ -444,6 +478,12 @@ const App = {
       let mode = null;
       try { mode = new URLSearchParams(window.location.search).get('mode'); } catch (e) {}
       if (mode === 'day') {
+        this.state.openedInMobileDayMode = true;
+        this.state.returnToMobileDay = false;
+        this._inMobileSubHistory = false;
+        try {
+          window.history.replaceState({ koharuMobileDay: true }, '', window.location.href);
+        } catch (e) {}
         this.setMobileDayView(true);
         this.switchMobileDayTab('day1');
         // 当日用しおりは最上部からすぐ予定を見せるため、正常復元時のバナーは出さない
@@ -605,6 +645,7 @@ const App = {
       }
     }
     if (step === 'input') this.renderPreviousTripSuggestion();
+    this.updateMobileReturnUI();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   },
 
@@ -3060,8 +3101,83 @@ const App = {
 
   openHistoryPage(returnStep) {
     this.state.historyReturnStep = returnStep || 'input';
+    const fromMobileDay = (returnStep === 'confirmed' && !!this.state.isMobileDayView);
+    this.state.historyReturnMobileDay = fromMobileDay;
+    if (fromMobileDay) {
+      this.state.returnToMobileDay = true;
+      this.pushMobileSubHistory();
+    }
+    const label = (fromMobileDay || (this.state.openedInMobileDayMode && this.state.finalShioriData))
+      ? '← 当日しおりへ戻る'
+      : (returnStep === 'confirmed' ? '← しおりへ戻る' : '← トップへ戻る');
+    const topBtn = document.getElementById('btn-back-from-history-top');
+    const botBtn = document.getElementById('btn-back-from-history');
+    if (topBtn) topBtn.textContent = label;
+    if (botBtn) botBtn.textContent = label;
     this.renderHistoryPage();
     this.showStep('history');
+  },
+
+  returnFromHistory() {
+    if (this.state.historyReturnMobileDay && this.state.finalShioriData) {
+      this.returnToMobileDayShiori();
+      return;
+    }
+    const target = this.state.historyReturnStep || 'input';
+    if (target === 'confirmed') {
+      if (this.state.lastChecklistKey) {
+        this.renderChecklistSection(this.state.lastChecklistKey);
+      }
+      this.refreshConfirmedCostMatrix();
+    }
+    this.showStep(target);
+  },
+
+  updateMobileReturnUI() {
+    const hasShiori = !!this.state.finalShioriData;
+    const inMobileSession = hasShiori && (
+      !!this.state.openedInMobileDayMode
+      || !!this.state.isMobileDayView
+      || !!this.state.returnToMobileDay
+    );
+    document.body.classList.toggle('mobile-day-session', inMobileSession);
+
+    const showingMobileDay = this.state.currentStep === 'confirmed' && !!this.state.isMobileDayView;
+    const showBanner = hasShiori && !showingMobileDay && (
+      !!this.state.openedInMobileDayMode || !!this.state.returnToMobileDay
+    );
+    const banner = document.getElementById('mobile-shiori-return-banner');
+    if (banner) banner.hidden = !showBanner;
+    document.body.classList.toggle('has-mobile-return-banner', showBanner);
+  },
+
+  pushMobileSubHistory() {
+    if (this._inMobileSubHistory) return;
+    try {
+      window.history.pushState({ koharuSub: true }, '', window.location.href);
+      this._inMobileSubHistory = true;
+    } catch (e) {}
+  },
+
+  returnToMobileDayShiori(fromPopstate = false) {
+    if (!this.state.finalShioriData) return;
+    if (this.state.currentStep === 'history') {
+      if (this.state.lastChecklistKey) {
+        this.renderChecklistSection(this.state.lastChecklistKey);
+      }
+      this.refreshConfirmedCostMatrix();
+    }
+    this.state.returnToMobileDay = false;
+    this.state.historyReturnMobileDay = false;
+    this.showStep('confirmed');
+    this.setMobileDayView(true);
+    if (!fromPopstate && this._inMobileSubHistory) {
+      try {
+        window.history.replaceState({ koharuMobileDay: true }, '', window.location.href);
+      } catch (e) {}
+      this._inMobileSubHistory = false;
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   },
 
   renderHistorySummaryOnly() {
@@ -4034,7 +4150,9 @@ const App = {
       departureDate: inputs.departureDate || '',
     };
     this.renderMobileDayShiori(this.state.finalShioriData);
-    this.setMobileDayView(false);
+    const restoreMobileDay = !!this.state.openedInMobileDayMode || !!this.state.returnToMobileDay;
+    this.state.returnToMobileDay = false;
+    this.setMobileDayView(restoreMobileDay);
 
     this.updatePrintScreenshotsLayout();
     this.bindHeaderQrButton();
@@ -4332,15 +4450,25 @@ const App = {
   setMobileDayView(isOn) {
     const mds = document.getElementById('mobile-day-shiori');
     const full = document.getElementById('confirmed-content');
+    const confirmedStep = document.getElementById('step-confirmed');
+    const moreTools = document.getElementById('confirmed-more-tools');
     const btn = document.getElementById('btn-day-view-toggle');
     if (!mds || !full) return;
-    mds.hidden = !isOn;
-    full.hidden = isOn;
+    const on = !!isOn;
+    this.state.isMobileDayView = on;
+    mds.hidden = !on;
+    full.hidden = on;
+    if (confirmedStep) confirmedStep.classList.toggle('is-mobile-day-view', on);
+    if (moreTools) moreTools.open = !on;
     if (btn) {
-      btn.textContent = isOn
+      btn.textContent = on
         ? '📄 しおり全体に戻す'
         : '📱 当日用しおり（1〜3日目）';
     }
+    if (!on && this.state.openedInMobileDayMode && this.state.currentStep === 'confirmed') {
+      this.pushMobileSubHistory();
+    }
+    this.updateMobileReturnUI();
   },
 
   toggleMobileDayView() {
@@ -4983,10 +5111,17 @@ const App = {
       confirmedPlan: null,
       trainChoice: { outbound: null, inbound: null },
       scheduleOptions: { outbound: null, inbound: null },
+      openedInMobileDayMode: false,
+      isMobileDayView: false,
+      returnToMobileDay: false,
+      historyReturnStep: 'input',
+      historyReturnMobileDay: false,
     };
+    this._inMobileSubHistory = false;
     this.loadSavedInputs();
     this.updateStationChoiceLabels();
     this.refreshTrainChoices();
+    this.updateMobileReturnUI();
   },
 };
 

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>こはる 北海道編 — 疲れない旅プランナー</title>
-  <link rel="stylesheet" href="css/style.css?v=21">
+  <link rel="stylesheet" href="css/style.css?v=22">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌸</text></svg>">
 
   <style>
@@ -20,6 +20,9 @@
 
   <!-- 共有リンク（?data=）から復元したときのお知らせ。JS から表示制御する -->
   <div id="restore-notice" class="restore-notice no-print" role="status" hidden></div>
+  <div id="mobile-shiori-return-banner" class="mobile-shiori-return-banner no-print" hidden>
+    <button type="button" id="btn-return-mobile-shiori" class="mobile-shiori-return-btn">← スマホ当日しおりへ戻る</button>
+  </div>
 
   <!-- ======================== -->
   <!-- Step: Input              -->
@@ -351,19 +354,28 @@
         <!-- 印刷専用：改札での切符の出し方（行き／帰りを左右2カラムで最後の1ページに） -->
         <div id="print-ticket-guide"></div>
   
-        <div class="confirmed-footer-tools no-print">
-          <div class="confirmed-footer-primary">
-            <button type="button" id="btn-print" class="btn btn-primary btn-footer-main">🖨️ 印刷する</button>
-            <button type="button" id="btn-day-view-toggle" class="btn btn-secondary btn-footer-main">📱 当日用しおり（1〜3日目）</button>
+        <div class="confirmed-footer-wrap no-print">
+          <div class="mds-footer-primary">
+            <button type="button" id="btn-mds-open-history" class="btn btn-primary btn-mds-footer-main">📊 旅の記録・金額入力</button>
+            <button type="button" id="btn-mds-top" class="btn btn-secondary btn-mds-footer-main">⬆️ 一番上へ戻る</button>
           </div>
-          <div class="confirmed-footer-grid">
-            <button type="button" id="btn-export-mobile-shiori" class="btn btn-secondary btn-footer-util">💾 HTML保存</button>
-            <button type="button" id="btn-open-history-from-confirmed" class="btn btn-secondary btn-footer-util">📊 旅の記録</button>
-            <button type="button" id="btn-back-to-yahoo-from-confirmed" class="btn btn-secondary btn-footer-util">🔙 画像を貼り直す</button>
-            <button type="button" id="btn-howto-open" class="btn btn-secondary btn-footer-util btn-footer-howto">📖 使い方・印刷手順</button>
-            <button type="button" id="btn-top" class="btn btn-secondary btn-footer-util">⬆️ トップへ戻る</button>
-            <button type="button" id="btn-new-trip" class="btn btn-secondary btn-footer-util">✨ 新しい旅を計画</button>
-          </div>
+          <details id="confirmed-more-tools" class="confirmed-more-tools" open>
+            <summary class="confirmed-more-tools-summary">⚙️ その他の操作（全体表示・印刷・編集）</summary>
+            <div class="confirmed-footer-tools">
+              <div class="confirmed-footer-primary">
+                <button type="button" id="btn-print" class="btn btn-primary btn-footer-main">🖨️ 印刷する</button>
+                <button type="button" id="btn-day-view-toggle" class="btn btn-secondary btn-footer-main">📱 当日用しおり（1〜3日目）</button>
+              </div>
+              <div class="confirmed-footer-grid">
+                <button type="button" id="btn-export-mobile-shiori" class="btn btn-secondary btn-footer-util">💾 HTML保存</button>
+                <button type="button" id="btn-open-history-from-confirmed" class="btn btn-secondary btn-footer-util">📊 旅の記録</button>
+                <button type="button" id="btn-back-to-yahoo-from-confirmed" class="btn btn-secondary btn-footer-util">🔙 画像を貼り直す</button>
+                <button type="button" id="btn-howto-open" class="btn btn-secondary btn-footer-util btn-footer-howto">📖 使い方・印刷手順</button>
+                <button type="button" id="btn-top" class="btn btn-secondary btn-footer-util">⬆️ トップへ戻る</button>
+                <button type="button" id="btn-new-trip" class="btn btn-secondary btn-footer-util">✨ 新しい旅を計画</button>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
     </div>
@@ -373,6 +385,9 @@
     <!-- ======================== -->
     <div id="step-history" class="step no-print">
       <div class="container">
+        <div id="history-top-back-bar" class="history-top-back-bar no-print">
+          <button type="button" id="btn-back-from-history-top" class="btn btn-secondary history-top-back-btn">← 前の画面へ戻る</button>
+        </div>
         <div class="page-header" style="text-align: center; margin-bottom: 1.5rem;">
           <h1>📊 旅の記録・ふりかえり</h1>
           <p>概算と実際の金額・持ち物を次回へ活かします</p>
@@ -408,7 +423,7 @@
     <!-- ======================== -->
   <!-- Home: トップへ戻る -->
   <!-- ======================== -->
-  <button type="button" class="home-fab" aria-label="トップページへ戻る" onclick="window.location.href = window.location.pathname;" title="トップページへ戻る">
+  <button type="button" id="btn-home-fab" class="home-fab no-print" aria-label="トップページへ戻る" title="トップページへ戻る">
     🏠
   </button>
 
@@ -417,8 +432,8 @@
   <script src="js/vendor/lz-string.min.js?v=1"></script>
   <script src="js/vendor/qrcode.js?v=1"></script>
   <script src="js/drive-sync.js?v=3"></script>
-  <script src="js/data.js?v=27"></script>
-  <script src="js/app.js?v=27"></script>
+  <script src="js/data.js?v=28"></script>
+  <script src="js/app.js?v=28"></script>
 
   <!-- OCR Modal -->
   <div id="ocr-modal" class="ocr-modal-backdrop" style="display:none;">
