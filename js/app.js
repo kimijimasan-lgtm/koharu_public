@@ -34,6 +34,7 @@ const App = {
   },
 
   init() {
+    this.cleanupLocalStaleServiceWorkers();
     this.bindNoSelectGuard();
     this.bindEvents();
     this.loadSavedInputs();
@@ -43,6 +44,23 @@ const App = {
     this.bindShareLinkButtons();
     this.bindDriveSyncUI();
     this.initDriveAndRestore();
+  },
+
+  cleanupLocalStaleServiceWorkers() {
+    try {
+      const host = window.location.hostname;
+      if (host !== '127.0.0.1' && host !== 'localhost') return;
+      if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
+        navigator.serviceWorker.getRegistrations()
+          .then((regs) => regs.forEach((r) => { r.unregister().catch(() => {}); }))
+          .catch(() => {});
+      }
+      if ('caches' in window && typeof window.caches.keys === 'function') {
+        window.caches.keys()
+          .then((keys) => keys.forEach((k) => { window.caches.delete(k).catch(() => {}); }))
+          .catch(() => {});
+      }
+    } catch (e) {}
   },
 
   async initDriveAndRestore() {
@@ -153,7 +171,11 @@ const App = {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
     document.getElementById('btn-home-fab')?.addEventListener('click', () => {
-      window.location.href = window.location.pathname;
+      if (this.state.currentStep === 'input') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      this.showStep('input');
     });
     if (!this._mobilePopstateBound) {
       this._mobilePopstateBound = true;
