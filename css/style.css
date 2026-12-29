@@ -4922,3 +4922,175 @@ body.has-mobile-return-banner #history-top-back-bar {
     padding-right: 12px;
   }
 }
+
+/* ============================================================
+   出発空港セレクター（複数空港がある駅で常時表示のチェック切替）
+   ============================================================ */
+.airport-selector {
+  padding: 12px 14px;
+  background: #f3f8fd;
+  border-bottom: 1px solid #d5e3f2;
+}
+
+.airport-selector-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #155196;
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.airport-choice-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.airport-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #1f2933;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.airport-choice-btn:hover {
+  border-color: #2e86de;
+  background: #f8fbff;
+}
+
+.airport-choice-btn.is-selected {
+  border-color: #1c6fc9;
+  background: #eaf4fe;
+  box-shadow: 0 0 0 2px rgba(28, 111, 201, 0.12);
+}
+
+.acb-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  flex-wrap: nowrap;
+}
+
+.acb-check {
+  font-size: 15px;
+  line-height: 1;
+  color: #1c6fc9;
+  flex-shrink: 0;
+}
+
+.acb-airport {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1f2933;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.acb-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  color: #4b5563;
+  line-height: 1.35;
+  padding-left: 21px;
+}
+
+.acb-access {
+  color: #4b5563;
+}
+
+.acb-total {
+  font-weight: 700;
+  color: #1f2933;
+  white-space: nowrap;
+}
+
+.airport-badge {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.airport-badge-ok {
+  background: #e6f6ec;
+  color: #1b7a3d;
+  border-color: #b7dfc4;
+}
+
+.airport-badge-no {
+  background: #f5f5f5;
+  color: #6b7280;
+  border-color: #d1d5db;
+}
+
+.airport-badge-warn {
+  background: #fff7e6;
+  color: #9a5b00;
+  border-color: #f3d28e;
+}
+
+.compare-time.is-unverified {
+  font-size: 14px;
+  color: #6b7280;
+}
+
+@media screen and (max-width: 600px) {
+  .airport-selector {
+    padding: 10px;
+  }
+  .airport-selector-title {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .airport-choice-list {
+    grid-template-columns: 1fr;
+  }
+  .comparison-title {
+    font-size: 14px;
+    line-height: 1.5;
+    padding: 10px 12px;
+    line-break: strict;
+  }
+  .over-limit-warning {
+    padding: 10px 12px;
+  }
+  .olw-head-text {
+    font-size: 14px;
+    line-height: 1.5;
+    line-break: strict;
+  }
+  .olw-body {
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  .compare-header {
+    font-size: 15px;
+  }
+  .compare-time {
+    font-size: 14.5px;
+  }
+  .compare-via {
+    font-size: 13px;
+  }
+  .compare-time-note {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+}

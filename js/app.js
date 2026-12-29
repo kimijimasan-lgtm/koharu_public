@@ -276,7 +276,7 @@ const App = {
     // 比較カードの「この空港で見る」。カードは updateDestinationInfo() で
     // 毎回作り直されるため、ボタン個別ではなく親要素への委譲で受ける
     document.getElementById('destination-info')?.addEventListener('click', (e) => {
-      const btn = e.target.closest('.airport-alt-pick');
+      const btn = e.target.closest('.airport-choice-btn, .airport-alt-pick');
       if (!btn) return;
       this.state.selectedDepartureAirport = {
         station: this.getSelectedStationName(),
@@ -806,30 +806,28 @@ const App = {
 
     // Check if the route is valid and under 5 hours
     const station = this.getSelectedStationName();
+    const pickedForCheck = this.state.selectedDepartureAirport;
+    const airportIdxForCheck =
+      pickedForCheck && pickedForCheck.station === station && pickedForCheck.dest === dest.name
+        ? pickedForCheck.index
+        : null;
     if (station && station.includes('駅')) {
-        const routeInfo = compareTransportRoutes(station, dest.name, this.state.inputs.departureTime || '10:00', this.state.inputs.departureDate || null);
+        const routeInfo = compareTransportRoutes(station, dest.name, this.state.inputs.departureTime || '10:00', this.state.inputs.departureDate || null, airportIdxForCheck);
         const recommendedRoute = routeInfo[routeInfo.recommended];
-        if (!recommendedRoute || recommendedRoute.time === 0) {
-            alert('ご指定の出発時刻では、本日中に到着できる交通機関がありません。\n出発時刻を早めるか、別の出発地をご検討ください。');
-            return false;
-        }
-        if (recommendedRoute && recommendedRoute.time > 300) {
+        const hasOtherWithin5h = routeInfo.flight && (routeInfo.flight.airportCandidates || []).some((c, i) => {
+          const alt = generateFlightTimeline(station, dest.name, this.state.inputs.departureTime || '10:00', i);
+          return alt && alt.time != null && !alt.hasUnverifiedFlightLeg && alt.time <= 300;
+        });
+        if (recommendedRoute && recommendedRoute.time != null && recommendedRoute.time > 300 && !hasOtherWithin5h) {
             const formatHours = (mins) => {
                 const h = Math.floor(mins / 60);
                 const m = mins % 60;
                 return m === 0 ? h + '時間' : h + '時間' + m + '分';
             };
-            const sTime = routeInfo.shinkansen ? '新幹線は約' + formatHours(routeInfo.shinkansen.time) : '';
-            // 飛行機側はフライト所要時間が未検証の場合、この合計自体が目安である
-            const fUnverified = routeInfo.flight && routeInfo.flight.hasUnverifiedFlightLeg;
-            const fTime = routeInfo.flight
-              ? '飛行機は約' + formatHours(routeInfo.flight.time) + (fUnverified ? '（目安）' : '')
-              : '';
+            const sTime = routeInfo.shinkansen && routeInfo.shinkansen.time != null ? '新幹線は約' + formatHours(routeInfo.shinkansen.time) : '';
+            const fTime = routeInfo.flight && routeInfo.flight.time != null ? '飛行機は約' + formatHours(routeInfo.flight.time) : '';
             const joinT = sTime && fTime ? '、' : '';
-            const fNote = fUnverified
-              ? '\n※飛行機側は直行便の有無・所要時間・便の時刻が未検証のため、合計は「空港到着の60分後に搭乗できた場合」の最短の目安です。'
-              : '';
-            alert('ご指定のルートは ' + sTime + joinT + fTime + ' かかるため、片道5時間（300分）を超えてしまいます。' + fNote + '\n「疲れない旅」の基準を満たさないため、出発地または目的地を変更してください。');
+            alert('ご指定のルートは ' + sTime + joinT + fTime + ' かかるため、片道5時間（300分）を超えてしまいます。\n「疲れない旅」の基準を満たさないため、出発地または目的地を変更してください。');
             return false;
         }
     }
@@ -882,79 +880,80 @@ const App = {
         </div>
       ` : '';
 
-      // フライト区間が未検証のとき、合計時間はその概算値の上に乗っている。
-      // 「約6時間6分」を確定値として読ませないよう、合計の隣に注記を出す
+      const fliNoTime = fli && fli.time == null;
       const fliUnverified = fli && fli.hasUnverifiedFlightLeg;
-      const fliTimeNote = fliUnverified
-        ? `<div class="compare-time-note">※フライトの所要時間・便の時刻が未検証のため、合計は最短の目安です（空港到着の60分後に搭乗できた場合）</div>`
-        : '';
+      const fliNoDirect = fli && fli.connectionRequired;
+      const fliTimeNote = fliNoDirect
+        ? `<div class="compare-time-note">※この出発空港からは直行便がないため、架空の合計時間は表示していません。上のチェックで別の空港を選ぶか、Yahoo!乗換案内でご確認ください。</div>`
+        : (fliNoTime
+          ? `<div class="compare-time-note">※直行便の有無・所要時間が未確認のため、架空の合計時間は表示していません。Yahoo!乗換案内でご確認ください。</div>`
+          : (fliUnverified
+            ? `<div class="compare-time-note">※フライトの所要時間・便の時刻が未検証のため、合計は最短の目安です（空港到着の60分後に搭乗できた場合）</div>`
+            : ''));
 
-      // ── 出発空港が複数ある駅の「ほかの空港も見る」（案D） ──
-      // 候補が1件しかない駅（大多数）ではこのブロックごと出さないため、
-      // 見た目は従来どおり。複数ある駅だけ折りたたみが1行増える。
-      // 折りたたみの中は1行サマリだけにして、フルのタイムラインは
-      // 選択中の1候補しか描かない（縦に伸ばさないため）。
+      // ── 複数空港が使える駅：比較カード最上部に常時表示のチェック選択UI ──
       const candidates = (fli && fli.airportCandidates) || [];
       const selectedIdx = fli ? fli.selectedAirportIndex : -1;
 
-      const altHtml = (fli && candidates.length > 1) ? (() => {
-        // 候補には「別の空港」だけでなく「同じ空港への別ルート」も入る
-        // （例：横浜→羽田は京急30分とYCATリムジン35分の2通り）。
-        // 「ほかの空港も見る」とだけ書くと同じ空港名が並んで混乱するため、
-        // 同じ空港の候補が含まれるかどうかで見出しと行の表記を変える
-        const selAirport = candidates[selectedIdx] ? candidates[selectedIdx].airport : '';
-        const hasSameAirportAlt = candidates.some((c, i) => i !== selectedIdx && c.airport === selAirport);
-
-        const rows = candidates.map((cand, i) => {
-          if (i === selectedIdx) return '';
-          // 候補ごとの合計は、その空港で行程を組み直さないと出せない。
-          // 候補は多くても3件なので、ここで都度生成してよい
-          const altRoute = generateFlightTimeline(stationName, dest.name, departTimeStr, i);
-          const viaText = cand.via ? `（${this.escapeHtml(cand.via)}）` : '';
-          const fareText = cand.fare ? ` / ${cand.fare.toLocaleString()}円` : '';
-          const unverified = altRoute && altRoute.hasUnverifiedFlightLeg;
+      const airportSelectorHtml = (fli && candidates.length > 1) ? (() => {
+        const destAirportName = fli.flightPair ? fli.flightPair.to : '';
+        const items = candidates.map((cand, i) => {
+          const isSelected = i === selectedIdx;
+          const sameAirportCount = candidates.filter((c) => c.airport === cand.airport).length;
+          const routeObj = generateFlightTimeline(stationName, dest.name, departTimeStr, i);
+          const fRoute = destAirportName ? lookupFlightRoute(cand.airport, destAirportName) : null;
+          const hasDirect = fRoute && typeof fRoute.durationMin === 'number' && !fRoute.connectionRequired;
+          const noDirect = fRoute && fRoute.connectionRequired;
+          const badgeHtml = hasDirect
+            ? '<span class="airport-badge airport-badge-ok">直行便あり</span>'
+            : (noDirect
+              ? '<span class="airport-badge airport-badge-no">直行便なし</span>'
+              : '<span class="airport-badge airport-badge-warn">要確認</span>');
+          const totalText = routeObj && routeObj.time != null
+            ? `片道 約${formatTime(routeObj.time)}`
+            : (noDirect ? '要乗継' : '時間未確認');
+          const accessVia = cand.via ? `（${this.escapeHtml(cand.via)}）` : '';
+          const altSuffix = sameAirportCount > 1 && cand.via ? ` ${accessVia}` : (sameAirportCount > 1 ? `（${this.escapeHtml(cand.label.replace(/^[^\s]+\s*/, ''))}）` : '');
+          const mark = isSelected ? '☑' : '☐';
           return `
-            <li class="airport-alt-row">
-              <div class="aar-main">
-                <span class="aar-airport">${this.escapeHtml(cand.airport)} 経由${cand.airport === selAirport ? '（別の行き方）' : ''}</span>
-                <span class="aar-total">合計 約 ${formatTime(altRoute.time)}${unverified ? '<span class="compare-time-mark">※</span>' : ''}</span>
-              </div>
-              <div class="aar-sub">
-                ${this.escapeHtml(cand.label)} 約${cand.durationMin}分${viaText}${fareText}
-                ${unverified ? '<span class="aar-flag">直行便の有無＝要確認</span>' : ''}
-              </div>
-              ${this.renderReliabilityCaveat(cand.reliability)}
-              <button type="button" class="airport-alt-pick" data-airport-index="${i}" data-dest="${this.escapeHtml(dest.name)}">この空港で見る</button>
-            </li>`;
+            <button type="button" class="airport-choice-btn${isSelected ? ' is-selected' : ''}" role="radio" aria-checked="${isSelected ? 'true' : 'false'}" data-airport-index="${i}" data-dest="${this.escapeHtml(dest.name)}">
+              <span class="acb-main">
+                <span class="acb-check" aria-hidden="true">${mark}</span>
+                <span class="acb-airport">${this.escapeHtml(cand.airport)}${altSuffix}</span>
+                ${badgeHtml}
+              </span>
+              <span class="acb-sub">
+                <span class="acb-access">${this.escapeHtml(cand.label)} 約${cand.durationMin}分</span>
+                <span class="acb-total">${totalText}</span>
+              </span>
+            </button>`;
         }).join('');
-
         return `
-          <details class="airport-alt">
-            <summary>${hasSameAirportAlt ? 'ほかの空港・行き方も見る' : 'ほかの空港も見る'}（${candidates.length - 1}件）</summary>
-            <ul class="airport-alt-list">${rows}</ul>
-          </details>`;
+          <div class="airport-selector" role="radiogroup" aria-label="使う出発空港を選ぶ">
+            <div class="airport-selector-title">✈️ 使う出発空港を選ぶ</div>
+            <div class="airport-choice-list">${items}</div>
+          </div>`;
       })() : '';
 
-      // 候補が複数ある駅でだけ、どの空港を経由する行程なのかを示す。
-      // 見出しの <strong> の中に入れると「飛行機（福島」「空港 経由）」のように
-      // 所要時間との間で不自然に折り返すため、見出しの下に独立した1行として出す。
-      // 候補1件の駅ではこの行ごと出さないので、従来どおり「✈️ 飛行機」のまま
       const fliVia = (fli && candidates.length > 1)
         ? `<div class="compare-via">${this.escapeHtml(candidates[selectedIdx] ? candidates[selectedIdx].airport : '')} 経由</div>`
         : '';
 
+      const fliHeaderTime = fliNoDirect
+        ? '直行便なし（要乗継）'
+        : (fliNoTime ? '所要時間 要確認' : `約 ${formatTime(fli.time)}${fliUnverified ? '<span class="compare-time-mark">※</span>' : ''}`);
+
       const fliHtml = (fli) ? `
-        <div class="compare-item ${comparison.recommended === 'flight' ? 'recommended' : ''}">
+        <div class="compare-item ${comparison.recommended === 'flight' && !fliNoTime ? 'recommended' : ''}">
           <div class="compare-header">
             <strong>✈️ 飛行機</strong>
-            <span class="compare-time">約 ${formatTime(fli.time)}${fliUnverified ? '<span class="compare-time-mark">※</span>' : ''}</span>
+            <span class="compare-time${fliNoTime ? ' is-unverified' : ''}">${fliHeaderTime}</span>
           </div>
           ${fliVia}
           ${fliTimeNote}
           <div class="timeline-container">
             ${renderTimeline(fli.timeline)}
           </div>
-          ${altHtml}
         </div>
       ` : '';
 
@@ -965,7 +964,7 @@ const App = {
         return m === 0 ? h + '時間' : h + '時間' + m + '分';
       };
 
-      if (shin && fli) {
+      if (shin && fli && fli.time != null) {
         const shinT = formatHoursStr(shin.time);
         const fliT = formatHoursStr(fli.time);
         
@@ -989,36 +988,33 @@ const App = {
         } else {
             conclusionText = reason;
         }
-
-        // 比較の土台になっている飛行機側の合計が未検証のフライト時間を含む場合、
-        // 「所要時間が短いため」という結論も未検証の値に依存している。
-        // 推奨そのものは変えず（行程の時刻計算を動かさないため）、根拠の弱さを明示する
-        if (fliUnverified) {
-          const pair = fli.flightPair;
-          const pairText = pair ? `${pair.from}→${pair.to}` : '利用区間';
-          conclusionText += `<br><span style="font-size: 0.9em; color: #b45309;">※${pairText}の直行便の有無・所要時間・便の時刻が未検証のため、飛行機側の合計は「空港到着の60分後に搭乗できた場合」の最短の目安です。実際の便の時刻によっては待ち時間が加わり、乗り継ぎになる場合は所要時間が大きく変わります</span>`;
+      } else if (fli && fli.time == null) {
+        const pair = fli.flightPair;
+        const pairText = pair ? `${pair.from}→${pair.to}` : '選択中の空港';
+        if (shin) {
+          conclusionText = fli.connectionRequired
+            ? `🚄 ${pairText}は直行便がないため比較できません（別の出発空港を選ぶか【新幹線】をご検討ください）`
+            : `🚄 ${pairText}のフライト情報が未確認のため比較できません（Yahoo!乗換案内でご確認ください）`;
+        } else {
+          conclusionText = fli.connectionRequired
+            ? `✈️ ${pairText}は直行便がありません。上で「直行便あり」の出発空港を選んでください`
+            : `✈️ ${pairText}の所要時間は未確認です。Yahoo!乗換案内でご確認ください`;
         }
+      } else if (fli && fli.time != null) {
+        conclusionText = `✈️ ${fli.flightPair ? `${fli.flightPair.from}→${fli.flightPair.to}（` : ''}直行便・片道 約${formatHoursStr(fli.time)}${fli.flightPair ? '）' : ''}`;
       } else {
          conclusionText = comparison.recommended === 'shinkansen' ? '🚄 【新幹線】推奨' : '✈️ 【飛行機】推奨';
       }
 
-      // ── 片道5時間超の警告バナー ──
-      // app.js の5時間ゲート（station.includes('駅') の分岐）は
-      // PREFECTURE_STATIONS の駅名に「駅」の字が無いため実際には発火せず、
-      // 5時間超の目的地も選択できてしまう（この挙動は意図的に維持する方針）。
-      // そのため利用者への歯止めはこの警告表示だけになる。
-      // 小さな注記では見落とされるため、バナーとしてはっきり出す。
-      // あわせて、表示している所要時間が概算・未検証区間を含む積み上げであり
-      // 「これ以上短くなることはまず無い」ことを明示する
       const overLimitWarning = (() => {
         const rec = comparison[comparison.recommended];
-        if (!rec || rec.time <= 300) return '';
+        if (!rec || rec.time == null || rec.time <= 300) return '';
 
         const overMin = rec.time - 300;
         // 超過分は1時間未満になることもあるため「0時間10分」にならない書き方にする
         const overText = overMin >= 60 ? formatHoursStr(overMin) : `${overMin}分`;
         const recLabel = comparison.recommended === 'shinkansen' ? '新幹線ルート' : '飛行機ルート';
-        const bothOver = shin && fli && shin.time > 300 && fli.time > 300;
+        const bothOver = shin && fli && shin.time != null && fli.time != null && shin.time > 300 && fli.time > 300;
 
         // 「夕方〜夜に着く」等を決め打ちで書くと5時間ちょうど付近のルートで
         // 事実と食い違う。行程の最終ノードから実際の到着時刻を取って提示する
@@ -1054,6 +1050,7 @@ const App = {
 
       transportHtml = `
         <div class="transport-comparison">
+          ${airportSelectorHtml}
           <div class="comparison-title">💡 ${conclusionText}</div>
           ${overLimitWarning}
           <div class="comparison-grid">
@@ -1068,7 +1065,9 @@ const App = {
     }
 
     const accessLabel = dest.transportMode === 'flight'
-      ? `📍 ${dest.airport || '最寄り空港'}出発 ⇄ ${dest.station}`
+      ? (dest.airport && dest.station && dest.airport !== dest.station
+        ? `📍 ${dest.airport} ⇄ ${dest.station}`
+        : `📍 ${dest.airport || dest.station || '最寄り空港'}`)
       : `📍 ${dest.shinkansen || '新幹線'}の${dest.station}駅`;
 
     infoEl.innerHTML = `
@@ -3971,11 +3970,13 @@ const App = {
     // そうしないと同じしおりの中で1日目のタイムラインと往路カードの到着時刻が食い違う
     const outboundRoute = itineraryStation
       ? (() => {
+          const picked = this.state.selectedDepartureAirport;
+          const airportIdx = picked && picked.station === itineraryStation && picked.dest === dest.name ? picked.index : null;
           const cmp = compareTransportRoutes(
-            itineraryStation, dest.name, inputs.departureTime || '10:00', inputs.departureDate || null
+            itineraryStation, dest.name, inputs.departureTime || '10:00', inputs.departureDate || null, airportIdx
           );
           const route = cmp[cmp.recommended] || null;
-          return route ? anchorRouteTimelineArrival(route, arrInput) : null;
+          return route && route.time != null ? anchorRouteTimelineArrival(route, arrInput) : null;
         })()
       : null;
     // 復路は往路の反転で作る。generateShinkansenTimeline 等は「出発地→目的地」専用で、

@@ -2959,29 +2959,6 @@ const AIRPORT_ACCESS = [
     stations: ['宇都宮'],
     airports: [
       {
-        airport: '福島空港',
-        durationMin: 90,
-        label: '🚗 自家用車等',
-        via: null,
-        mode: 'car',
-        fallbackFlightTimeMin: null,
-        reliability: reliability(RELIABILITY.ESTIMATED, {
-          note: '自家用車前提の概算。交通状況により大きく変動する',
-        }),
-      },
-      {
-        airport: '仙台空港',
-        durationMin: 120,
-        label: '🚗 自家用車・高速バス等',
-        via: null,
-        mode: 'car',
-        preferForDest: ['函館'],
-        fallbackFlightTimeMin: null,
-        reliability: reliability(RELIABILITY.ESTIMATED, {
-          note: '自家用車前提の概算。交通状況により大きく変動する',
-        }),
-      },
-      {
         airport: '羽田空港',
         durationMin: 110,
         label: '🚄 新幹線・東京モノレール等',
@@ -2995,11 +2972,48 @@ const AIRPORT_ACCESS = [
           caveat: '時間帯とダイヤにより10〜20分前後します。平日ダイヤでの確認です',
         }),
       },
+      {
+        airport: '福島空港',
+        durationMin: 90,
+        label: '🚗 自家用車等',
+        via: null,
+        mode: 'car',
+        fallbackFlightTimeMin: null,
+        reliability: reliability(RELIABILITY.ESTIMATED, {
+          note: '自家用車前提の概算。交通状況により大きく変動する',
+        }),
+      },
+      {
+        airport: '仙台空港',
+        durationMin: 120,
+        label: '🚗 自家用車・高速バス等',
+        via: null,
+        mode: 'car',
+        preferForDest: ['函館'],
+        fallbackFlightTimeMin: null,
+        reliability: reliability(RELIABILITY.ESTIMATED, {
+          note: '自家用車前提の概算。交通状況により大きく変動する',
+        }),
+      },
     ],
   },
   {
     stations: ['那須塩原'],
     airports: [
+      {
+        airport: '羽田空港',
+        durationMin: 120,
+        label: '🚄 新幹線・東京モノレール等',
+        via: '東京駅 乗換',
+        mode: 'rail',
+        fallbackFlightTimeMin: null,
+        reliability: reliability(RELIABILITY.RESEARCHED, {
+          source: 'JR東日本 東北新幹線（那須塩原−東京 約70分）＋東京モノレール 公式（浜松町−羽田空港第1/第2ターミナル 空港快速16〜18分）＋Yahoo!乗換案内の実ダイヤ検索（2026-10-06・平日朝・最速2時間0分）',
+          verifiedDate: '2026-10-05',
+          note: '新幹線約70分 ＋ 東京駅での乗換 ＋ 東京→浜松町 約5分 ＋ 浜松町での乗換 ＋ モノレール16〜18分',
+          caveat: '時間帯とダイヤにより10〜20分前後します。平日ダイヤでの確認です',
+        }),
+      },
       {
         airport: '福島空港',
         durationMin: 90,
@@ -3021,20 +3035,6 @@ const AIRPORT_ACCESS = [
         fallbackFlightTimeMin: null,
         reliability: reliability(RELIABILITY.ESTIMATED, {
           note: '自家用車前提の概算。交通状況により大きく変動する',
-        }),
-      },
-      {
-        airport: '羽田空港',
-        durationMin: 120,
-        label: '🚄 新幹線・東京モノレール等',
-        via: '東京駅 乗換',
-        mode: 'rail',
-        fallbackFlightTimeMin: null,
-        reliability: reliability(RELIABILITY.RESEARCHED, {
-          source: 'JR東日本 東北新幹線（那須塩原−東京 約70分）＋東京モノレール 公式（浜松町−羽田空港第1/第2ターミナル 空港快速16〜18分）＋Yahoo!乗換案内の実ダイヤ検索（2026-10-06・平日朝・最速2時間0分）',
-          verifiedDate: '2026-10-05',
-          note: '新幹線約70分 ＋ 東京駅での乗換 ＋ 東京→浜松町 約5分 ＋ 浜松町での乗換 ＋ モノレール16〜18分',
-          caveat: '時間帯とダイヤにより10〜20分前後します。平日ダイヤでの確認です',
         }),
       },
     ],
@@ -3578,8 +3578,13 @@ function selectDepartureAirport(candidates, destAirport, destName) {
     (c) => isFlightDurationDisplayable(lookupFlightRoute(c.airport, destAirport))
   );
   if (verified.length) {
+    // アクセス手段が実測済み（ESTIMATED以外）の候補を優先（例：羽田空港）
+    const researchedAccess = verified.filter(
+      (c) => !c.reliability || c.reliability.level !== RELIABILITY.ESTIMATED
+    );
+    const pool = researchedAccess.length ? researchedAccess : verified;
     const totalOf = (c) => c.durationMin + lookupFlightRoute(c.airport, destAirport).durationMin;
-    return verified.reduce((best, c) => (totalOf(c) < totalOf(best) ? c : best));
+    return pool.reduce((best, c) => (totalOf(c) < totalOf(best) ? c : best));
   }
 
   const preferred = candidates.find(
@@ -3641,7 +3646,117 @@ function lookupAirportAccess(normStation, destName) {
 //       verifiedDate: 'YYYY-MM-DD',
 //     }),
 //   },
-const FLIGHT_ROUTES = {};
+const flightRouteResearched = (sourceText, rangeNote) => reliability(RELIABILITY.RESEARCHED, {
+  source: sourceText,
+  verifiedDate: '2026-12-29',
+  note: rangeNote,
+  caveat: '季節・便・気象条件により前後します。正確な時刻はYahoo!乗換案内等でご確認ください',
+});
+
+const flightRouteNoDirect = (from, to, extraCaveat) => ({
+  connectionRequired: true,
+  reliability: reliability(RELIABILITY.RESEARCHED, {
+    source: `${from}公式・路線案内（2026-12-29確認）`,
+    verifiedDate: '2026-12-29',
+    note: `${from}から${to}への直行便はありません`,
+    caveat: extraCaveat || `${from}→${to}は直行便がないため乗り継ぎが必要です。ほかの出発空港を選ぶか、Yahoo!乗換案内でご確認ください`,
+  }),
+});
+
+const FLIGHT_ROUTES = {
+  // ── 羽田空港 発（北海道7空港すべて直行便あり） ──
+  '羽田空港-新千歳空港': {
+    durationMin: 95,
+    reliability: flightRouteResearched('各社時刻表・乗換案内（複数ソース一致）', '直行便の所要時間は約1時間30分〜1時間40分'),
+  },
+  '羽田空港-函館空港': {
+    durationMin: 85,
+    reliability: flightRouteResearched('各社時刻表・乗換案内（複数ソース一致）', '直行便の所要時間は約1時間20分〜1時間30分'),
+  },
+  '羽田空港-旭川空港': {
+    durationMin: 100,
+    reliability: flightRouteResearched('各社時刻表・乗換案内（複数ソース一致）', '直行便の所要時間は約1時間35分〜1時間50分'),
+  },
+  '羽田空港-とかち帯広空港': {
+    durationMin: 95,
+    reliability: flightRouteResearched('各社時刻表・乗換案内（複数ソース一致）', '直行便の所要時間は約1時間30分〜1時間40分'),
+  },
+  '羽田空港-たんちょう釧路空港': {
+    durationMin: 100,
+    reliability: flightRouteResearched('各社時刻表・乗換案内（複数ソース一致）', '直行便の所要時間は約1時間35分〜1時間45分'),
+  },
+  '羽田空港-女満別空港': {
+    durationMin: 105,
+    reliability: flightRouteResearched('各社時刻表・乗換案内（複数ソース一致）', '直行便の所要時間は約1時間40分〜1時間50分'),
+  },
+  '羽田空港-稚内空港': {
+    durationMin: 112,
+    reliability: flightRouteResearched('各社時刻表・乗換案内（複数ソース一致）', '直行便の所要時間は約1時間50分〜1時間55分'),
+  },
+
+  // ── 主要地方空港 発（直行便あり） ──
+  '福島空港-新千歳空港': {
+    durationMin: 95,
+    reliability: flightRouteResearched('福島空港公式・乗換案内（複数ソース一致）', '直行便の所要時間は約1時間35分'),
+  },
+  '仙台空港-新千歳空港': {
+    durationMin: 75,
+    reliability: flightRouteResearched('乗換案内（複数ソース一致）', '直行便の所要時間は約1時間10分〜1時間20分'),
+  },
+  '茨城空港-新千歳空港': {
+    durationMin: 85,
+    reliability: flightRouteResearched('乗換案内（複数ソース一致）', '直行便の所要時間は約1時間20分〜1時間25分'),
+  },
+  '成田空港-新千歳空港': {
+    durationMin: 105,
+    reliability: flightRouteResearched('乗換案内（複数ソース一致）', '直行便の所要時間は約1時間40分〜1時間50分'),
+  },
+  '成田空港-函館空港': {
+    durationMin: 98,
+    reliability: flightRouteResearched('乗換案内（複数ソース一致）', '直行便の所要時間は約1時間35分〜1時間40分'),
+  },
+  '青森空港-新千歳空港': {
+    durationMin: 53,
+    reliability: flightRouteResearched('乗換案内（複数ソース一致）', '直行便の所要時間は約50分〜55分'),
+  },
+  '秋田空港-新千歳空港': {
+    durationMin: 68,
+    reliability: flightRouteResearched('乗換案内（複数ソース一致）', '直行便の所要時間は約1時間5分〜1時間10分'),
+  },
+  'いわて花巻空港-新千歳空港': {
+    durationMin: 60,
+    reliability: flightRouteResearched('乗換案内（複数ソース一致）', '直行便の所要時間は約1時間'),
+  },
+  '山形空港-新千歳空港': {
+    durationMin: 70,
+    reliability: flightRouteResearched('乗換案内（複数ソース一致）', '直行便の所要時間は約1時間10分'),
+  },
+
+  // ── 直行便なしを確認した組み合わせ（durationMinは持たせない） ──
+  '三沢空港-新千歳空港': flightRouteNoDirect(
+    '三沢空港',
+    '新千歳空港',
+    '三沢空港の北海道方面は札幌丘珠便のため、新千歳空港への直行便はありません。Yahoo!乗換案内等でご確認ください'
+  ),
+  '福島空港-函館空港': flightRouteNoDirect('福島空港', '函館空港'),
+  '福島空港-旭川空港': flightRouteNoDirect('福島空港', '旭川空港'),
+  '福島空港-とかち帯広空港': flightRouteNoDirect('福島空港', 'とかち帯広空港'),
+  '福島空港-たんちょう釧路空港': flightRouteNoDirect('福島空港', 'たんちょう釧路空港'),
+  '福島空港-女満別空港': flightRouteNoDirect('福島空港', '女満別空港'),
+  '福島空港-稚内空港': flightRouteNoDirect('福島空港', '稚内空港'),
+  '仙台空港-函館空港': flightRouteNoDirect('仙台空港', '函館空港'),
+  '仙台空港-旭川空港': flightRouteNoDirect('仙台空港', '旭川空港'),
+  '仙台空港-とかち帯広空港': flightRouteNoDirect('仙台空港', 'とかち帯広空港'),
+  '仙台空港-たんちょう釧路空港': flightRouteNoDirect('仙台空港', 'たんちょう釧路空港'),
+  '仙台空港-女満別空港': flightRouteNoDirect('仙台空港', '女満別空港'),
+  '仙台空港-稚内空港': flightRouteNoDirect('仙台空港', '稚内空港'),
+  '茨城空港-函館空港': flightRouteNoDirect('茨城空港', '函館空港'),
+  '茨城空港-旭川空港': flightRouteNoDirect('茨城空港', '旭川空港'),
+  '茨城空港-とかち帯広空港': flightRouteNoDirect('茨城空港', 'とかち帯広空港'),
+  '茨城空港-たんちょう釧路空港': flightRouteNoDirect('茨城空港', 'たんちょう釧路空港'),
+  '茨城空港-女満別空港': flightRouteNoDirect('茨城空港', '女満別空港'),
+  '茨城空港-稚内空港': flightRouteNoDirect('茨城空港', '稚内空港'),
+};
 
 // 登録があればその定義を返す（未登録なら null）。
 // 乗り継ぎ前提の登録も返すので、所要時間を表示してよいかは
@@ -3979,9 +4094,33 @@ function generateFlightTimeline(stationName, destName, departTimeStr, airportInd
   // ノードの文字数が跳ね上がって行程が読みにくくなるため、ここには書かず、
   // 比較カード上部の本文（app.js の compare-time-note・結論文・しおりの注記）で
   // 「合計は空港到着の60分後に搭乗できた場合の最短の目安」と明示している
+  // ── 未検証・直行便なしの空港ペアは架空の所要時間を一切計算しない ──
+  if (!flightTimeVerified) {
+    const isNoDirect = Boolean(flightRoute && flightRoute.connectionRequired);
+    const noticeText = isNoDirect
+      ? `✈️ ${airport} → ${destAirport} は直行便がありません（乗り継ぎが必要）`
+      : `✈️ ${airport} → ${destAirport} の直行便・所要時間は未確認のため、合計時間を計算していません`;
+    const noticeRl = (flightRoute && flightRoute.reliability) || reliability(RELIABILITY.ESTIMATED, {
+      note: `${airport}から${destAirport}への直行便の有無・所要時間を検証できていません`,
+      caveat: 'ほかの出発空港を選ぶか、Yahoo!乗換案内で実際のルートと所要時間をご確認ください',
+    });
+    pushEdge(noticeText, noticeRl, null);
+    return {
+      time: null,
+      totalMins: null,
+      timeline,
+      reliabilityLevel: summarizeTimelineReliability(timeline),
+      hasUnverifiedFlightLeg: true,
+      connectionRequired: isNoDirect,
+      flightPair: { from: airport, to: destAirport },
+      airportCandidates,
+      selectedAirportIndex,
+    };
+  }
+
   const flightNote = verifiedSchedule
     ? ' ※実際の運航ダイヤは航空会社サイトでご確認ください'
-    : ' ※直行便の有無・便数・時刻は要確認（乗り継ぎとなる場合があります）';
+    : ' ※実際の便・時刻はYahoo!乗換案内等でご確認ください';
 
   if (verifiedSchedule) {
     pushEdge(`🛂 搭乗手続き・待ち（約${waitTime}分）`, flightRoute.reliability || flightReliability, waitTime);
@@ -4001,22 +4140,7 @@ function generateFlightTimeline(stationName, destName, departTimeStr, airportInd
   totalMins += waitTime;
   pushNode(t, `${airport} 発${flightNote}`);
 
-  // 検証済みの空港ペアだけ「約◯分」を出す。未検証のペアでは所要時間を伏せる。
-  // 時刻計算には概算値（flightTime）を引き続き使い、表示だけ非断定的にする
-  // （航空会社名・便数のときと同じ方針。行程の時刻がずれると後続イベントが
-  //   全部崩れるため、計算そのものは変えない）
-  if (flightTimeVerified) {
-    pushEdge(`✈️ フライト（約${flightTime}分）`, flightRoute.reliability || flightReliability, flightTime);
-  } else {
-    pushEdge(
-      `✈️ フライト（所要時間は要確認）`,
-      reliability(RELIABILITY.ESTIMATED, {
-        note: `${airport}から${destAirport}への直行便の有無・所要時間を検証できていないため、時間は伏せています`,
-        caveat: `${airport}→${destAirport}は直行便が無く乗り継ぎになる場合があります。所要時間が大きく変わるため、実際の便を必ずご確認ください`,
-      }),
-      flightTime
-    );
-  }
+  pushEdge(`✈️ フライト（約${flightTime}分）`, flightRoute.reliability || flightReliability, flightTime);
   t = addMins(t, flightTime);
   totalMins += flightTime;
   pushNode(t, `${destAirport} 着`);
@@ -4029,12 +4153,9 @@ function generateFlightTimeline(stationName, destName, departTimeStr, airportInd
   return {
     time: totalMins, timeline, totalMins,
     reliabilityLevel: summarizeTimelineReliability(timeline),
-    // フライト区間が未検証のとき、合計所要時間もその概算値の上に乗っている。
-    // 「約6時間6分」のような合計を事実として出さないよう、表示側に伝える
-    hasUnverifiedFlightLeg: !flightTimeVerified,
+    hasUnverifiedFlightLeg: false,
+    connectionRequired: false,
     flightPair: { from: airport, to: destAirport },
-    // Phase 2（案DのUI：ほかの空港のサマリ＋切り替え）が使う情報。
-    // Phase 1 の時点では表示側が参照していないため、見た目は変わらない
     airportCandidates,
     selectedAirportIndex,
   };
@@ -4084,7 +4205,7 @@ function decomposeRouteTimeline(timeline) {
 // 地点数と移動区間数が噛み合わない（想定外の形の）タイムラインは、
 // 無理に反転せず null を返す。行程を捏造しないこと。
 function reverseRouteTimeline(route, departTimeStr) {
-  if (!route || !route.timeline || !route.timeline.length || !departTimeStr) return null;
+  if (!route || route.time == null || route.hasUnverifiedFlightLeg || !route.timeline || !route.timeline.length || !departTimeStr) return null;
 
   const { places, moves } = decomposeRouteTimeline(route.timeline);
   if (places.length < 2 || moves.length < 1) return null;
@@ -4297,18 +4418,28 @@ function compareTransportRoutes(stationName, destName, departTimeStr = '10:00', 
   const shinkansen = generateShinkansenTimeline(stationName, destName, departTimeStr, departDateStr);
   const flight = generateFlightTimeline(stationName, destName, departTimeStr, airportIndex);
 
+  const hasValidShin = Boolean(shinkansen && shinkansen.time != null);
+  const hasValidFli = Boolean(flight && flight.time != null && !flight.hasUnverifiedFlightLeg);
+
   let recommended = 'flight';
-  if (shinkansen && flight) {
+  let comparisonIncomplete = false;
+  if (hasValidShin && hasValidFli) {
     // 新幹線は乗り換えや待ち時間が圧倒的に少ないため、
     // 所要時間が同じくらい（飛行機＋45分以内）であれば新幹線を推奨とする
     if (shinkansen.time <= flight.time + 45) {
       recommended = 'shinkansen';
     }
-  } else if (shinkansen) {
+  } else if (hasValidShin) {
     recommended = 'shinkansen';
+    comparisonIncomplete = true;
+  } else if (hasValidFli) {
+    recommended = 'flight';
+  } else {
+    recommended = 'flight';
+    comparisonIncomplete = true;
   }
 
-  return { recommended, shinkansen, flight };
+  return { recommended, shinkansen, flight, comparisonIncomplete };
 }
 
 
